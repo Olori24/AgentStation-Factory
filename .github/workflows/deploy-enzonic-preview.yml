@@ -1,3 +1,4 @@
+# Preview push trigger is registered on the default branch.
 name: Enzonic Preview Deploy
 
 on:
