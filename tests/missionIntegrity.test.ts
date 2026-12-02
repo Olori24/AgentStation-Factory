@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import {
   understandAndPlanObjective,
   isExplicitRealEstateObjective,
-  isGeneratedObjectiveScopeCompatible,\n  isMissionContinuationCommand,\n  resolveMissionPrompt,
+  isGeneratedObjectiveScopeCompatible,
+  isMissionContinuationCommand,
+  resolveMissionPrompt,
 } from '../src/services/plannerEngine';
 import { synthesizeAutonomousMission } from '../src/services/autonomousEngine';
 
