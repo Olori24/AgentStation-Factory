@@ -1,6 +1,7 @@
 import { autonomy } from "./autonomy";
 import { processDurableAgents } from "./durableMultiAgent";
 import { readWorkforceWorkerConfig, validateWorkforceWorkerConfig } from "./workerConfig";
+import { db } from "./db";
 
 export interface WorkforceRuntimeHandle {
   status: {
@@ -18,6 +19,7 @@ export async function startWorkforceRuntime(): Promise<WorkforceRuntimeHandle> {
   if (activeRuntime) return activeRuntime;
   const config = readWorkforceWorkerConfig(process.env);
   validateWorkforceWorkerConfig(config);
+  await db.ready();
   const health = await autonomy.status();
   if (!health.durableStore) throw new Error("PostgreSQL connectivity check failed; refusing to start a non-durable workforce runtime");
 
