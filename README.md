@@ -223,6 +223,26 @@ Security language is intentionally evidence-based. **Hardening does not automati
 
 ---
 
+## ♾️ Persistent workforce runtime
+
+Vercel serverless functions are request-scoped and are not the always-on worker.
+Durable agent tasks are processed by a separate Node.js worker process using
+PostgreSQL-backed task records, atomic task claims, expiring leases, bounded
+retries and crash recovery.
+
+The optional Render worker blueprint is `render.worker.yaml`. It is deliberately
+separate from the default web blueprint because provisioning a persistent worker
+may incur a recurring hosting charge. The worker requires `DATABASE_URL` and
+`AGENTIC_API_KEY`; it fails closed if either is missing. Queued durable agent
+tasks run continuously when `WORKFORCE_WORKER_ENABLED=true`. Recurring autonomous
+goals remain separately opt-in through `AUTONOMY_ENABLED=true` because they can
+generate ongoing model-provider usage.
+
+The worker is designed to recover abandoned task leases after a process crash.
+A successful build or unit test is not evidence of 24/7 operation: production
+readiness requires a deployed worker heartbeat, an offline-browser task test,
+a worker-restart recovery test and sustained runtime observation.
+
 ## 🗄️ Persistence & Runtime
 
 The remediation architecture uses a **PostgreSQL compatibility bridge backed by Neon** for durable AgentStation state, with production configured to fail closed when required persistence configuration is unavailable.
