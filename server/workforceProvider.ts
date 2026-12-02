@@ -16,7 +16,8 @@ export async function workforceChat(options: WorkforceChatOptions) {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) throw new Error("No workforce AI provider is configured");
 
-  const model = options.model || process.env.GEMINI_WORKFORCE_MODEL || "gemini-3.8-flash";
+  const requestedModel = options.model && /^gemini-/i.test(options.model) ? options.model : undefined;
+  const model = requestedModel || process.env.GEMINI_WORKFORCE_MODEL || "gemini-3.8-flash";
   const ai = new GoogleGenAI({ apiKey });
   const prompt = options.system
     ? `${options.system}\n\nUSER TASK:\n${options.user}`
