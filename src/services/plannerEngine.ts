@@ -350,3 +350,22 @@ export function understandAndPlanObjective(prompt: string): PlanGenerationResult
 
   return { objective, subtasks, deliverableType: 'software_system' };
 }
+
+
+export interface MissionResumeCandidate { id?: string; prompt?: string; [key: string]: unknown; }
+export interface MissionPromptResolution { prompt: string; resumed: boolean; requiresSavedMission: boolean; mission?: MissionResumeCandidate; }
+
+export function isMissionContinuationCommand(value: string): boolean {
+  const normalized = value.trim().replace(/[.!?]+$/, "").trim().toLowerCase();
+  return /^(?:please\\s+)?(?:start(?:\\s+execution)?|continue(?:\\s+(?:execution|the mission|the plan))?|resume(?:\\s+(?:mission|execution))?|proceed|execute|run|go ahead|do it|carry on)(?:\\s+now)?$/.test(normalized);
+}
+
+export function resolveMissionPrompt(requestedPrompt: string, activeMission?: MissionResumeCandidate | null, history: MissionResumeCandidate[] = []): MissionPromptResolution {
+  if (!isMissionContinuationCommand(requestedPrompt)) return { prompt: requestedPrompt, resumed: false, requiresSavedMission: false };
+  const isBusinessMission = (item: MissionResumeCandidate) => typeof item.prompt === "string" && /\\b(?:revenue|sales|prospect|lead generation|customer acquisition|business development|paying customer|outreach|sales pipeline|commercial growth)\\b/i.test(item.prompt);
+  const candidates = [activeMission, ...history].filter((item): item is MissionResumeCandidate => Boolean(item && isBusinessMission(item)));
+  const unique = candidates.filter((item, index) => candidates.findIndex(other => other.id && item.id ? other.id === item.id : other.prompt === item.prompt) === index);
+  const selected = unique.find(item => /NSOS\\s+Technology/i.test(item.prompt || "") && /revenue|commercial|customer|sales/i.test(item.prompt || "")) || unique[0];
+  if (!selected?.prompt) return { prompt: requestedPrompt, resumed: false, requiresSavedMission: true };
+  return { prompt: selected.prompt, resumed: true, requiresSavedMission: true, mission: selected };
+}
