@@ -38,7 +38,7 @@ import { CommandPalette } from './components/CommandPalette';
 import { DEFAULT_AGENTS, INITIAL_MISSION, GITHUB_REPO_INFO } from './data/defaults';
 import { SAMPLE_MISSIONS } from './data/sampleMissions';
 import { SquadMission, AgentProfile, AgentRole, AgentLogEntry, WorkspaceFile, VideoProject, CiStatusInfo, TerminalStreamMessage } from './types';
-import { executeAutonomousPipeline, simulateSandboxCommand } from './services/autonomousEngine';
+import { buildMissionFromGenerated, executeAutonomousPipeline, simulateSandboxCommand } from './services/autonomousEngine';
 import { understandAndPlanObjective, resolveMissionPrompt } from './services/plannerEngine';
 
 function AgentStationApp() {
@@ -242,25 +242,64 @@ function AgentStationApp() {
     fetchCi();
     const interval = setInterval(fetchCi, 20000);
 
-    // Initial server missions fetch and merge
+    // Recover server-side missions, including durable research that finished while the browser was closed.
     const loadServerMissions = async () => {
       try {
-        const res = await fetch('/api/missions');
+        const res = await fetch('/api/missions', { cache: 'no-store' });
         const data = await res.json();
-        if (data.success && Array.isArray(data.missions) && data.missions.length > 0) {
-          setMissionHistory((prev) => {
-            const merged = [...data.missions];
-            prev.forEach((p) => {
-              if (!merged.some((m) => m.id === p.id)) {
-                merged.push(p);
-              }
-            });
-            try {
-              localStorage.setItem('agentstation_missions_v1', JSON.stringify(merged));
-            } catch {}
-            return merged;
+        if (!data.success || !Array.isArray(data.missions)) return;
+
+        let serverMissions: SquadMission[] = data.missions.map((item: any) => {
+          const generated = item?.metadata?.generatedMission;
+          return generated && typeof generated === 'object'
+            ? buildMissionFromGenerated(item.id, item.prompt, generated)
+            : item as SquadMission;
+        });
+
+        const candidates = new Map<string, SquadMission>();
+        [...serverMissions, ...missionHistory].forEach((item) => {
+          if (item?.id && item.status === 'running') candidates.set(item.id, item);
+        });
+
+        const recovered = await Promise.all([...candidates.values()].slice(0, 10).map(async (item) => {
+          try {
+            const taskResponse = await fetch(`/api/agents/tasks?missionId=${encodeURIComponent(item.id)}`, { cache: 'no-store' });
+            if (!taskResponse.ok) return null;
+            const taskData = await taskResponse.json();
+            const task = Array.isArray(taskData.tasks)
+              ? taskData.tasks.find((entry: any) =>
+                  (entry.id === item.metadata?.durableTaskId || (entry.agentId === 'researcher' && entry.objective === item.prompt)) &&
+                  entry.status === 'completed' &&
+                  entry.result &&
+                  typeof entry.result === 'object' &&
+                  (entry.result.businessOverview || entry.result.prospects || entry.result.revenueOpportunities)
+                )
+              : undefined;
+            return task ? buildMissionFromGenerated(item.id, item.prompt, task.result) : null;
+          } catch {
+            return null;
+          }
+        }));
+
+        recovered.filter(Boolean).forEach((item) => {
+          const recoveredMission = item as SquadMission;
+          serverMissions = [
+            ...serverMissions.filter((existing) => existing.id !== recoveredMission.id),
+            recoveredMission,
+          ];
+        });
+
+        setMissionHistory((prev) => {
+          const merged = [...serverMissions];
+          prev.forEach((p) => {
+            if (!merged.some((m) => m.id === p.id)) merged.push(p);
           });
-        }
+          try {
+            localStorage.setItem('agentstation_missions_v1', JSON.stringify(merged));
+          } catch {}
+          return merged;
+        });
+        setMission((current) => serverMissions.find((item) => item.id === current.id) || current);
       } catch {
         // Offline fallback
       }
