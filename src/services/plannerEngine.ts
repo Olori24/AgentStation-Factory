@@ -4,7 +4,7 @@ import { getLagosRealEstateArtifacts } from './workstationArtifacts';
 export interface PlanGenerationResult {
   objective: TaskPlanObjective;
   subtasks: SubtaskRecord[];
-  deliverableType: 'lead_generation_campaign' | 'market_research' | 'software_system' | 'video_marketing' | 'general_work';
+  deliverableType: 'lead_generation_campaign' | 'business_operations' | 'market_research' | 'software_system' | 'video_marketing' | 'general_work';
   spreadsheet?: SpreadsheetDataset;
   document?: DocumentArtifact;
   campaign?: OutreachCampaign;
@@ -278,7 +278,7 @@ export function understandAndPlanObjective(prompt: string): PlanGenerationResult
       toolName: task.toolName,
       dependsOn: index === 0 ? [] : [`st-${index}`],
     }));
-    return { objective, subtasks, deliverableType: 'lead_generation_campaign' };
+    return { objective, subtasks, deliverableType: 'business_operations' };
   }
 
   // Default Software / Systems Engineering Objective
