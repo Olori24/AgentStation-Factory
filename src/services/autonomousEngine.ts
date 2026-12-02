@@ -135,8 +135,8 @@ export function synthesizeAutonomousMission(
   const isBusinessOperations =
     !existingFiles?.length &&
     !isRealEstate &&
-    /\\b(revenue|sales|prospect|lead generation|customer acquisition|business development|paying customer|outreach|sales pipeline|commercial growth)\\b/i.test(lower) &&
-    !/\\b(build|create|develop)\\b.{0,30}\\b(app|software|platform|api|system)\\b/i.test(lower);
+    /\b(revenue|sales|prospect|lead generation|customer acquisition|business development|paying customer|outreach|sales pipeline|commercial growth)\b/i.test(lower) &&
+    !/\b(build|create|develop)\b.{0,30}\b(app|software|platform|api|system)\b/i.test(lower);
 
   if (isBusinessOperations) {
     const plan = understandAndPlanObjective(prompt);
