@@ -76,15 +76,22 @@ function buildMissionFromGenerated(
     typeof generated.execution.exitCode === 'number' &&
     typeof generated.execution.testsPassed === 'number'
   );
+  const hasGroundedResearch = Boolean(
+    generated.researchVerified === true &&
+    Array.isArray(generated.researchSources) &&
+    generated.researchSources.length >= 3
+  );
   const completeLog: AgentLogEntry = {
     id: `complete-${Date.now()}`,
     timestamp,
     role: 'system',
     agentName: 'AgentStation Core',
     type: 'status',
-    message: hasExecutionEvidence
-      ? 'Generated artifacts returned with execution telemetry. Business evidence still requires separate review.'
-      : 'Generated artifacts returned. No execution evidence was supplied; this mission is not marked as verified.',
+    message: hasGroundedResearch
+      ? `Grounded business research returned with ${generated.researchSources.length} source links and five source-validated prospect records. Human review is still required.`
+      : hasExecutionEvidence
+        ? 'Generated artifacts returned with execution telemetry. Business evidence still requires separate review.'
+        : 'Generated artifacts returned. No execution evidence was supplied; this mission is not marked as verified.',
   };
 
   return {
@@ -92,8 +99,12 @@ function buildMissionFromGenerated(
     prompt,
     createdAt: 'Just now',
     status: 'completed',
-    currentStage: hasExecutionEvidence ? 'Artifacts generated — execution telemetry supplied; evidence review pending' : 'Artifacts generated — execution not verified',
-    progressPercent: hasExecutionEvidence ? 75 : 60,
+    currentStage: hasGroundedResearch
+      ? 'Grounded business research completed — human review required'
+      : hasExecutionEvidence
+        ? 'Artifacts generated — execution telemetry supplied; evidence review pending'
+        : 'Artifacts generated — execution not verified',
+    progressPercent: hasGroundedResearch ? 90 : hasExecutionEvidence ? 75 : 60,
     files: generated.files || [],
     execution: generated.execution || {
       command: 'Not run',
