@@ -118,8 +118,16 @@ export async function enqueueDurableAgents(input: {
     for (const task of tasks) {
       const id = "agent-task-" + Date.now() + "-" + crypto.randomBytes(4).toString("hex");
       const rows = await db.query(
-        "INSERT INTO agent_tasks (id,mission_id,objective_run_id,agent_id,objective,skill_ids,status,created_at) VALUES ($1,$2,$3,$4,$5,$6::jsonb,'queued',now()) RETURNING *",
-        [id, input.missionId || null, objectiveRunId, task.agentId, String(task.objective).trim(), JSON.stringify(task.skillIds || [])],
+        "INSERT INTO agent_tasks (id,mission_id,objective_run_id,agent_id,objective,skill_ids,max_attempts,status,created_at) VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,'queued',now()) RETURNING *",
+        [
+          id,
+          input.missionId || null,
+          objectiveRunId,
+          task.agentId,
+          String(task.objective).trim(),
+          JSON.stringify(task.skillIds || []),
+          task.agentId === "researcher" && isBusinessResearchObjective(String(task.objective)) ? 1 : 3,
+        ],
       );
       created.push(taskFromRow(rows[0]));
     }
