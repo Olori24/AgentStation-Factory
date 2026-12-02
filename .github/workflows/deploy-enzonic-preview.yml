@@ -1,4 +1,3 @@
-# Preview push trigger is registered on the default branch.
 name: Enzonic Preview Deploy
 
 on:
@@ -12,7 +11,7 @@ permissions:
 
 jobs:
   deploy-preview:
-    if: github.ref != 'refs/heads/main'
+    if: ${{ github.ref != 'refs/heads/main' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout selected branch
