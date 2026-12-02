@@ -482,7 +482,7 @@ function AgentStationApp() {
         prompt: promptText,
         aiProvider,
         ollamaModel,
-        existingFiles: mission?.files,
+        existingFiles: proposedPlan.deliverableType === 'business_operations' ? undefined : mission?.files,
       });
 
       // A cancelled mission must never be overwritten by a late pipeline result.
@@ -534,9 +534,12 @@ function AgentStationApp() {
       }
       setMobileActiveView('workstation'); // Auto-switch on mobile so user sees the live result!
 
-      setAgents((prev) => prev.map((a) => ({ ...a, status: 'completed' })));
+      const isPlanOnly = finalMission.currentStage.startsWith('Plan ready —');
+      setAgents((prev) => prev.map((a) => ({ ...a, status: isPlanOnly ? 'idle' : 'completed' })));
       setActiveAgentRole(undefined);
-      showToast('Squad mission completed! Code, tests, and preview are ready.');
+      showToast(isPlanOnly
+        ? 'Plan prepared only. No research, prospect verification or tests were executed.'
+        : 'Squad task returned. Review execution evidence before treating deliverables as verified.');
     } catch (err: any) {
       console.error('Autonomous squad error:', err);
       const errMsg = err?.message || 'Execution error during multi-agent handoff';
