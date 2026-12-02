@@ -23,6 +23,11 @@ export function isGeneratedObjectiveScopeCompatible(prompt: string, generated: u
     objectiveBreakdown: plan.objectiveBreakdown,
     subtasks: plan.subtasks,
     plan: plan.plan,
+    files: plan.files,
+    document: plan.document,
+    spreadsheet: plan.spreadsheet,
+    campaign: plan.campaign,
+    video: plan.video,
   };
   const planText = JSON.stringify(planningFields).toLowerCase();
   const generatedIsRealEstate = /\b(real estate|property developers?|property development|property market|realty|housing development|commercial property)\b/i.test(planText);
