@@ -334,7 +334,7 @@ function AgentStationApp() {
   const handleExecutePrompt = async (promptText: string) => {
     const proposedPlan = understandAndPlanObjective(promptText);
     const approved = window.confirm(
-      `MISSION SCOPE CHECK\\n\\nYour exact request:\\n${promptText}\\n\\nAgentStation proposes:\\n${proposedPlan.objective.desiredOutcome}\\n\\nProceed only if this matches your request.`
+      `MISSION SCOPE CHECK\n\nYour exact request:\n${promptText}\n\nAgentStation proposes:\n${proposedPlan.objective.desiredOutcome}\n\nProceed only if this matches your request.`
     );
     if (!approved) {
       showToast('Mission not started. Review or revise the objective before execution.');
