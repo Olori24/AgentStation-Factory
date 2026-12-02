@@ -39,7 +39,7 @@ import { DEFAULT_AGENTS, INITIAL_MISSION, GITHUB_REPO_INFO } from './data/defaul
 import { SAMPLE_MISSIONS } from './data/sampleMissions';
 import { SquadMission, AgentProfile, AgentRole, AgentLogEntry, WorkspaceFile, VideoProject, CiStatusInfo, TerminalStreamMessage } from './types';
 import { executeAutonomousPipeline, simulateSandboxCommand } from './services/autonomousEngine';
-import { understandAndPlanObjective } from './services/plannerEngine';
+import { understandAndPlanObjective, resolveMissionPrompt } from './services/plannerEngine';
 
 function AgentStationApp() {
   const [missionHistory, setMissionHistory] = useState<SquadMission[]>(() => {
@@ -332,9 +332,20 @@ function AgentStationApp() {
 
   // Run autonomous multi-agent squad
   const handleExecutePrompt = async (promptText: string) => {
-    const proposedPlan = understandAndPlanObjective(promptText);
+    const resolution = resolveMissionPrompt(promptText, mission, missionHistory);
+    if (resolution.requiresSavedMission && !resolution.resumed) {
+      showToast('No saved business mission was found to resume. Enter the full objective instead of a short execution command.');
+      return;
+    }
+    const executionPrompt = resolution.prompt;
+    const resumeTarget = resolution.mission as SquadMission | undefined;
+    const baseMission = resumeTarget || mission;
+    const proposedPlan = understandAndPlanObjective(executionPrompt);
+    const scopeSummary = resolution.resumed
+      ? `Continuation command "${promptText}" is bound to saved mission:\n${executionPrompt}`
+      : executionPrompt;
     const approved = window.confirm(
-      `MISSION SCOPE CHECK\n\nYour exact request:\n${promptText}\n\nAgentStation proposes:\n${proposedPlan.objective.desiredOutcome}\n\nProceed only if this matches your request.`
+      `MISSION SCOPE CHECK\n\n${scopeSummary}\n\nAgentStation proposes:\n${proposedPlan.objective.desiredOutcome}\n\nProceed only if this matches your request.`
     );
     if (!approved) {
       showToast('Mission not started. Review or revise the objective before execution.');
@@ -345,7 +356,7 @@ function AgentStationApp() {
     executionControlRef.current = 'running';
     setExecutionControl('running');
     setIsExecuting(true);
-    const newMissionId = `mission-${Date.now()}`;
+    const newMissionId = resumeTarget?.id || `mission-${Date.now()}`;
     const nowTime = new Date().toLocaleTimeString();
 
     // Reset agents to working
@@ -361,17 +372,21 @@ function AgentStationApp() {
       role: 'system',
       agentName: 'AgentStation Core',
       type: 'status',
-      message: `Preparing mission and checking execution capability for: "${promptText}"`,
+      message: resolution.resumed ? `Resuming saved mission: "${executionPrompt}"` : `Preparing mission and checking execution capability for: "${executionPrompt}"`,
     };
 
-    setMission((prev) => ({
-      ...prev,
+    const priorLogs = baseMission.logs || [];
+    const runningMission: SquadMission = {
+      ...baseMission,
       id: newMissionId,
-      prompt: promptText,
+      prompt: executionPrompt,
       status: 'running',
+      currentStage: resolution.resumed ? 'Resuming saved mission — checking execution capability' : baseMission.currentStage,
       progressPercent: 15,
-      logs: [startLog, ...prev.logs],
-    }));
+      logs: [startLog, ...priorLogs],
+    };
+    setMission(runningMission);
+    updateHistoryWithMission(runningMission);
 
     try {
       // Simulated software-agent hand-offs are disabled for business operations plans.
@@ -382,7 +397,7 @@ function AgentStationApp() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           agent: 'Atlas (Architect)',
-          thought: `Decomposing objective into modular architecture & subtasks: "${promptText.slice(0, 60)}"`,
+          thought: `Decomposing objective into modular architecture & subtasks: "${executionPrompt.slice(0, 60)}"`,
         }),
       }).catch(() => {});
 
@@ -472,7 +487,7 @@ function AgentStationApp() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           missionId: newMissionId,
-          prompt: promptText,
+          prompt: executionPrompt,
         }),
       }).catch(() => {});
 
@@ -482,15 +497,15 @@ function AgentStationApp() {
         prompt: promptText,
         aiProvider,
         ollamaModel,
-        existingFiles: proposedPlan.deliverableType === 'business_operations' ? undefined : mission?.files,
+        existingFiles: proposedPlan.deliverableType === 'business_operations' ? undefined : baseMission.files,
       });
 
       // A cancelled mission must never be overwritten by a late pipeline result.
       if (executionControlRef.current === 'cancelled') {
         const cancelledMission: SquadMission = {
-          ...mission,
+          ...baseMission,
           id: newMissionId,
-          prompt: promptText,
+          prompt: executionPrompt,
           status: 'cancelled',
           currentStage: 'Mission Cancelled by Operator',
           progressPercent: 0,
@@ -501,7 +516,7 @@ function AgentStationApp() {
             agentName: 'AgentStation Core',
             type: 'status',
             message: 'Mission cancelled by operator. Late execution results were discarded.',
-          }, ...mission.logs],
+          }, ...priorLogs],
         };
         setMission(cancelledMission);
         updateHistoryWithMission(cancelledMission);
@@ -511,7 +526,7 @@ function AgentStationApp() {
       }
 
       // Retain context from previous logs
-      finalMission.logs = [...finalMission.logs, ...mission.logs];
+      finalMission.logs = [...finalMission.logs, ...priorLogs];
 
       // Persist all generated mission files to workspace/ disk (Phase 2 + Phase 3 SSE sync)
       if (Array.isArray(finalMission.files) && finalMission.files.length > 0) {
