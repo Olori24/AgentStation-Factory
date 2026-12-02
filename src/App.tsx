@@ -338,7 +338,7 @@ function AgentStationApp() {
       return;
     }
     const executionPrompt = resolution.prompt;
-    const resumeTarget = resolution.mission as SquadMission | undefined;
+    const resumeTarget = resolution.mission as unknown as SquadMission | undefined;
     const baseMission = resumeTarget || mission;
     const proposedPlan = understandAndPlanObjective(executionPrompt);
     const scopeSummary = resolution.resumed
