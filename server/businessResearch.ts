@@ -66,7 +66,7 @@ QUALITY RULES:
 - No email sending, calls, payments, production changes or database changes.
 `;
   const response = await ai.models.generateContent({
-    model: "gemini-2.5-flash",
+    model: "gemini-3.8-flash",
     contents: instructions,
     config: { tools: [{ googleSearch: {} }], temperature: 1 },
   });
