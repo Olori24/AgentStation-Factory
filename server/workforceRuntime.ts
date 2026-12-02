@@ -15,6 +15,10 @@ export interface WorkforceRuntimeHandle {
 
 let activeRuntime: WorkforceRuntimeHandle | null = null;
 
+export function getWorkforceRuntimeStatus() {
+  return activeRuntime?.status || null;
+}
+
 export async function startWorkforceRuntime(): Promise<WorkforceRuntimeHandle> {
   if (activeRuntime) return activeRuntime;
   const config = readWorkforceWorkerConfig(process.env);
