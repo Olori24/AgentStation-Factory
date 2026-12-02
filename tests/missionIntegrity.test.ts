@@ -35,6 +35,7 @@ describe('mission integrity', () => {
   it('does not invent completed work or passing tests in offline business mode', () => {
     const mission = synthesizeAutonomousMission('mission-test', nsosObjective);
     assert.equal(mission.currentStage, 'Plan ready — business execution not performed');
+    assert.equal(mission.status, 'idle');
     assert.equal(mission.files.length, 0);
     assert.equal(mission.execution.exitCode, -1);
     assert.equal(mission.execution.testsPassed, 0);
