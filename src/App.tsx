@@ -494,7 +494,7 @@ function AgentStationApp() {
       // Execute mission via autonomous pipeline (attempts server API, falls back gracefully to in-engine synthesizer on error or static hosting)
       const finalMission = await executeAutonomousPipeline({
         missionId: newMissionId,
-        prompt: promptText,
+        prompt: executionPrompt,
         aiProvider,
         ollamaModel,
         existingFiles: proposedPlan.deliverableType === 'business_operations' ? undefined : baseMission.files,
