@@ -22,6 +22,8 @@ export async function executeAutonomousPipeline(
   const { missionId, prompt, aiProvider = 'gemini', ollamaModel, existingFiles } = options;
 
   // 1. First, attempt to contact the full-stack server if available
+  const isBusinessOperationsPrompt = /\\b(revenue|sales|prospect|lead generation|customer acquisition|business development|paying customer|outreach|sales pipeline|commercial growth)\\b/i.test(prompt);
+  let backendNotice = "";
   try {
     const res = await fetch('/api/agents/run', {
       method: 'POST',
@@ -32,6 +34,13 @@ export async function executeAutonomousPipeline(
         ollamaModel,
       }),
     });
+
+    if (!res.ok && isBusinessOperationsPrompt) {
+      const failure = await res.json().catch(() => ({}));
+      backendNotice = typeof failure?.error === "string"
+        ? failure.error
+        : `Business research provider returned HTTP ${res.status}; no research was completed.`;
+    }
 
     if (res.ok) {
       const contentType = res.headers.get('content-type') || '';
@@ -51,8 +60,12 @@ export async function executeAutonomousPipeline(
     console.info('Backend server unreachable or static deployment detected. Engaging Autonomous Client-Side Synthesizer.');
   }
 
-  // 2. Client-Side Autonomous Fallback Generator (100% resilient, offline-ready)
-  return synthesizeAutonomousMission(missionId, prompt, existingFiles);
+  // 2. Business missions may fall back to a clearly labelled plan, never fabricated research.
+  const fallback = synthesizeAutonomousMission(missionId, prompt, existingFiles);
+  if (backendNotice && fallback.logs[0]) {
+    fallback.logs[0] = { ...fallback.logs[0], details: backendNotice };
+  }
+  return fallback;
 }
 
 function buildMissionFromGenerated(
@@ -127,7 +140,9 @@ function buildMissionFromGenerated(
     gitBranch: 'main',
     gitCommitMessage: generated.gitCommitMessage || `feat: implement ${prompt.slice(0, 32)}`,
     objectiveBreakdown: generated.objectiveBreakdown || understandAndPlanObjective(prompt).objective,
-    subtasks: generated.subtasks || understandAndPlanObjective(prompt).subtasks,
+    subtasks: Array.isArray(generated.subtasks)
+      ? generated.subtasks.map((task: any) => ({ ...task, missionId }))
+      : understandAndPlanObjective(prompt).subtasks,
     spreadsheet: generated.spreadsheet || understandAndPlanObjective(prompt).spreadsheet,
     document: generated.document || understandAndPlanObjective(prompt).document,
     campaign: generated.campaign || understandAndPlanObjective(prompt).campaign,
