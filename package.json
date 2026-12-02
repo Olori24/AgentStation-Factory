@@ -12,7 +12,8 @@
     "db:migrate": "node scripts/migrate.mjs",
     "demo": "node scripts/demo.mjs",
     "sandbox:build": "node scripts/build-sandbox.mjs",
-    "test:mission-integrity": "tsx --test tests/missionIntegrity.test.ts tests/businessResearch.test.ts"
+    "test:mission-integrity": "tsx --test tests/missionIntegrity.test.ts tests/businessResearch.test.ts tests/workerRuntime.test.ts",
+    "worker": "tsx server/worker.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
