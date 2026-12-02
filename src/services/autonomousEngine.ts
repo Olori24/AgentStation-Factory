@@ -29,6 +29,7 @@ export async function executeAutonomousPipeline(
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        missionId,
         prompt,
         provider: aiProvider,
         ollamaModel,
@@ -46,6 +47,31 @@ export async function executeAutonomousPipeline(
       const contentType = res.headers.get('content-type') || '';
       if (contentType.includes('application/json')) {
         const data = await res.json();
+        if (res.status === 202 && data?.durable === true && typeof data.taskId === "string") {
+          const deadline = Date.now() + 20 * 60 * 1000;
+          while (Date.now() < deadline) {
+            const taskResponse = await fetch(`/api/agents/tasks?missionId=${encodeURIComponent(missionId)}`, {
+              cache: "no-store",
+              credentials: "same-origin",
+            });
+            const taskData = await taskResponse.json().catch(() => ({}));
+            if (!taskResponse.ok) throw new Error(taskData?.error || "Could not read durable mission status.");
+            const task = Array.isArray(taskData.tasks)
+              ? taskData.tasks.find((item: any) => item.id === data.taskId)
+              : undefined;
+            if (task?.status === "completed" && task.result) {
+              if (!isGeneratedObjectiveScopeCompatible(prompt, task.result)) {
+                throw new Error("The durable research result did not preserve the requested mission scope.");
+              }
+              return buildMissionFromGenerated(missionId, prompt, task.result);
+            }
+            if (task?.status === "failed") {
+              throw new Error(typeof task.error === "string" ? task.error : "The durable workforce task failed.");
+            }
+            await new Promise((resolve) => setTimeout(resolve, 2000));
+          }
+          throw new Error("The mission is still running in AgentStation's background workforce. Reopen the saved mission to reconnect to its durable task.");
+        }
         const generated = data.mission || (data.files ? data : null);
         if (data.success && generated) {
           if (!isGeneratedObjectiveScopeCompatible(prompt, generated)) {
@@ -68,7 +94,7 @@ export async function executeAutonomousPipeline(
   return fallback;
 }
 
-function buildMissionFromGenerated(
+export function buildMissionFromGenerated(
   missionId: string,
   prompt: string,
   generated: any
