@@ -75,12 +75,13 @@ class BackgroundJobQueue extends EventEmitter {
     return job;
   }
 
-  private recoverPersistedJobs() {
+  public recoverPersistedJobs() {
     const persisted = db.getJobs(500);
     for (const record of persisted) {
       if (record.status !== 'waiting' && record.status !== 'active') continue;
+      if (this.queue.some((existing) => existing.id === record.id)) continue;
       const payload = record.payload || {};
-      const stale = record.status === 'active' && record.leaseExpiresAt && Date.parse(record.leaseExpiresAt) < Date.now();
+      const stale = record.status === 'active' && (!record.leaseExpiresAt || Date.parse(record.leaseExpiresAt) < Date.now());
       const job: EnqueuedJob = {
         id: record.id, type: record.type, missionId: record.missionId, payload,
         status: stale ? 'waiting' : record.status, progress: record.progress,
@@ -90,7 +91,7 @@ class BackgroundJobQueue extends EventEmitter {
       };
       this.queue.push(job);
     }
-    if (this.queue.length) setImmediate(() => this.tick());
+    if (this.queue.some((job) => job.status === 'waiting')) setImmediate(() => this.tick());
   }
 
   public getJob(id: string): EnqueuedJob | undefined {
@@ -117,6 +118,15 @@ class BackgroundJobQueue extends EventEmitter {
   }
 
   private async tick() {
+    for (const job of this.queue) {
+      if (job.status === 'active' && job.leaseExpiresAt && Date.parse(job.leaseExpiresAt) < Date.now()) {
+        job.status = 'waiting';
+        job.leaseId = undefined;
+        job.leaseExpiresAt = undefined;
+        job.error = 'Recovered after worker lease expiry';
+        this.syncDb(job);
+      }
+    }
     if (this.activeCount >= this.concurrency) return;
 
     const nextJob = this.queue.find((j) => j.status === 'waiting');
