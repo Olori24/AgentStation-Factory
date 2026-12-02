@@ -41,7 +41,7 @@ export const UserOnboardingModal: React.FC<UserOnboardingModalProps> = ({
   aiProvider,
   ollamaModel,
 }) => {
-  const [activeTab, setActiveTab] = useState<'usecases' | 'architecture' | 'devops'>('usecases');
+  const [activeTab, setActiveTab] = useState<'start' | 'usecases' | 'architecture' | 'devops'>('start');
 
   if (!isOpen) return null;
 
@@ -114,8 +114,8 @@ export const UserOnboardingModal: React.FC<UserOnboardingModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-slate-950/85 backdrop-blur-md animate-fade-in font-sans">
-      <div className="w-full max-w-4xl bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+    <div className="as-onboarding-modal fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-slate-950/85 backdrop-blur-md animate-fade-in font-sans">
+      <div className="as-onboarding-panel w-full max-w-4xl bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
         {/* Header */}
         <div className="px-5 sm:px-6 py-4 border-b border-slate-800 bg-slate-950 flex items-center justify-between">
           <div className="flex items-center gap-3.5">
@@ -150,6 +150,13 @@ export const UserOnboardingModal: React.FC<UserOnboardingModalProps> = ({
 
         {/* Tab Navigation */}
         <div className="px-5 sm:px-6 pt-3 border-b border-slate-800/80 bg-slate-900/60 flex items-center gap-2 overflow-x-auto scrollbar-none">
+          <button
+            onClick={() => setActiveTab('start')}
+            className={activeTab === 'start' ? 'px-3 py-2 text-xs font-semibold rounded-t-lg transition flex items-center gap-2 border-b-2 border-cyan-400 text-cyan-200 bg-cyan-950/30' : 'px-3 py-2 text-xs font-semibold rounded-t-lg transition flex items-center gap-2 border-b-2 border-transparent text-slate-400 hover:text-slate-200'}
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>Start Here</span>
+          </button>
           <button
             onClick={() => setActiveTab('usecases')}
             className={`px-3 py-2 text-xs font-semibold rounded-t-lg transition flex items-center gap-2 border-b-2 ${
@@ -190,6 +197,57 @@ export const UserOnboardingModal: React.FC<UserOnboardingModalProps> = ({
 
         {/* Body Content */}
         <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-4 scrollbar-thin">
+          {activeTab === 'start' && (
+            <div className="space-y-4">
+              <div className="as-onboarding-guide rounded-2xl p-5 sm:p-6">
+                <p className="text-[10px] font-bold uppercase tracking-[.2em] text-cyan-200">Your AgentStation orientation</p>
+                <h3 className="mt-2 text-2xl sm:text-3xl font-bold tracking-tight text-white">Give it a task. Review the work. Decide what happens next.</h3>
+                <p className="mt-3 max-w-2xl text-sm leading-relaxed text-slate-300">
+                  AgentStation is a workspace for describing a task, generating or organising project files, and reviewing activity and outputs. It is not a hands-off production operator: check the result before using or deploying it.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="rounded-xl border border-slate-800 bg-slate-950/80 p-4">
+                  <div className="text-xs font-bold text-cyan-200">01 · Give an objective</div>
+                  <p className="mt-2 text-xs leading-relaxed text-slate-300">On the main screen, describe one clear outcome in the prompt box. State what you need built, who it is for, and any important constraints.</p>
+                </div>
+                <div className="rounded-xl border border-slate-800 bg-slate-950/80 p-4">
+                  <div className="text-xs font-bold text-violet-200">02 · Watch the activity</div>
+                  <p className="mt-2 text-xs leading-relaxed text-slate-300">The squad and activity panels show the workflow. Treat progress messages as status indicators, not proof that every external action succeeded.</p>
+                </div>
+                <div className="rounded-xl border border-slate-800 bg-slate-950/80 p-4">
+                  <div className="text-xs font-bold text-emerald-200">03 · Inspect the output</div>
+                  <p className="mt-2 text-xs leading-relaxed text-slate-300">Use Workstation to inspect generated files, previews, terminal output and tests. Read errors and verify important behavior before relying on a result.</p>
+                </div>
+                <div className="rounded-xl border border-slate-800 bg-slate-950/80 p-4">
+                  <div className="text-xs font-bold text-amber-200">04 · Use Operations Center</div>
+                  <p className="mt-2 text-xs leading-relaxed text-slate-300">Open Ops Center for account/database visibility, live event stream, background jobs, sandbox runs and saved artifact bundles. These are separate system areas.</p>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-amber-500/20 bg-amber-950/20 p-4">
+                <div className="text-xs font-semibold text-amber-200">Important: understand the difference</div>
+                <p className="mt-1 text-xs leading-relaxed text-slate-300">Test Drive opens a prepared example. Live AI starts a new generation attempt with the selected provider and may use fallback behavior if that provider is unavailable. Neither action deploys your work to Production.</p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  onClick={() => setActiveTab('usecases')}
+                  className="px-4 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-bold transition"
+                >
+                  Explore example projects <ArrowRight className="inline w-3.5 h-3.5 ml-1" />
+                </button>
+                <button
+                  onClick={onClose}
+                  className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold transition"
+                >
+                  Go to workspace
+                </button>
+              </div>
+            </div>
+          )}
+
           {activeTab === 'usecases' && (
             <div className="space-y-4">
               <div className="p-3.5 rounded-xl bg-blue-950/30 border border-blue-500/20 text-xs text-blue-200 flex items-start gap-3">
@@ -383,7 +441,7 @@ export const UserOnboardingModal: React.FC<UserOnboardingModalProps> = ({
         {/* Footer */}
         <div className="px-5 sm:px-6 py-3.5 border-t border-slate-800 bg-slate-950 flex items-center justify-between flex-wrap gap-2 text-xs">
           <div className="text-slate-500 font-mono text-[11px]">
-            Ready for real user testing • 4 production templates loaded
+            Orientation first • Review generated outputs before relying on them
           </div>
 
           <div className="flex items-center gap-2">
