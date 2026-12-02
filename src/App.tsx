@@ -284,7 +284,7 @@ function AgentStationApp() {
                 status: 'failed',
                 currentStage: 'Background research failed',
                 progressPercent: 0,
-                metadata: { ...(item.metadata || {}), durableTaskStatus: 'failed', durableTaskError: task.error || 'Research task failed' },
+                metadata: { ...((item as any).metadata || {}), durableTaskStatus: 'failed', durableTaskError: task.error || 'Research task failed' },
               } as SquadMission;
             }
             return task.result && typeof task.result === 'object' &&
