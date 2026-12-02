@@ -190,27 +190,80 @@ async function execute(agent: any, task: AgentTask) {
   }
 }
 
-async function persistBusinessMission(task: AgentTask, status: "completed" | "failed", result?: any, error?: string) {
-  if (!task.missionId || task.agentId !== "researcher" || !isBusinessResearchObjective(task.objective)) return;
+async function persistDurableMission(db: Sql, task: AgentTask, status: "completed" | "failed", result?: any, error?: string) {
+  if (!task.missionId) return;
   const existing = appDb.getMissionById(task.missionId);
   if (!existing) return;
+
+  const rows = await db.query(
+    "SELECT id,agent_id,objective,status,result,error,created_at FROM agent_tasks WHERE mission_id=$1 ORDER BY created_at,agent_id",
+    [task.missionId],
+  );
+  const total = rows.length;
+  const completed = rows.filter((row: any) => row.status === "completed").length;
+  const failed = rows.filter((row: any) => row.status === "failed").length;
+  const terminal = total > 0 && completed + failed === total;
+  const businessResearch = rows.length === 1 &&
+    String(rows[0].agent_id) === "researcher" &&
+    isBusinessResearchObjective(String(rows[0].objective));
+  const roleNames: Record<string, string> = {
+    researcher: "Hermes — Research",
+    architect: "Atlas — Architecture",
+    engineer: "Cypher — Engineering",
+    qa: "Sentinel — Quality Assurance",
+    documenter: "Vesper — Documentation",
+  };
+  const generatedMission = businessResearch && rows[0].status === "completed"
+    ? rows[0].result
+    : terminal && failed === 0
+      ? {
+          missionTitle: "AgentStation AI Workforce Report",
+          files: rows.map((row: any) => ({
+            name: `${row.agent_id}-report.md`,
+            path: `reports/${row.agent_id}-report.md`,
+            language: "markdown",
+            content: `# ${roleNames[String(row.agent_id)] || row.agent_id}\n\n**Assigned objective:** ${row.objective}\n\n${typeof row.result?.text === "string" ? row.result.text : JSON.stringify(row.result ?? {}, null, 2)}`,
+          })),
+          logs: rows.map((row: any) => ({
+            role: row.agent_id,
+            agentName: roleNames[String(row.agent_id)] || row.agent_id,
+            type: "status",
+            message: `${roleNames[String(row.agent_id)] || row.agent_id} completed its assigned work.`,
+          })),
+          execution: {
+            command: "Not run",
+            stdout: "Role-based workforce analysis completed. No code execution or automated tests were claimed by these agent tasks.",
+            exitCode: -1,
+            testsPassed: 0,
+            testsFailed: 0,
+            durationMs: 0,
+          },
+        }
+      : null;
+
+  const nextStatus = terminal ? (failed > 0 ? "failed" : "completed") : "running";
   const metadata = {
     ...(existing.metadata || {}),
     durableTaskId: task.id,
-    durableTaskStatus: status,
-    ...(status === "completed" ? { generatedMission: result, durableTaskError: null } : { durableTaskError: error || "Business research failed" }),
+    durableTaskIds: rows.map((row: any) => String(row.id)),
+    durableTaskStatus: terminal ? nextStatus : "running",
+    durableTaskProgress: { total, completed, failed },
+    ...(generatedMission ? { generatedMission, durableTaskError: null } : {}),
+    ...(failed > 0 ? { durableTaskError: error || rows.find((row: any) => row.status === "failed")?.error || "One or more workforce roles failed" } : {}),
   };
   appDb.upsertMission({
     ...existing,
-    status,
-    currentStage: status === "completed" ? "Grounded business research completed" : "Grounded business research failed",
-    progressPercent: status === "completed" ? 90 : 0,
+    status: nextStatus,
+    currentStage: terminal
+      ? failed > 0 ? "AI workforce completed with failed roles" : businessResearch ? "Grounded business research completed" : "AI workforce mission completed"
+      : `AI workforce running — ${completed}/${total} roles completed`,
+    progressPercent: terminal ? (failed > 0 ? Math.round((completed / Math.max(total, 1)) * 90) : 90) : Math.round((completed / Math.max(total, 1)) * 85),
     metadata,
   });
   try {
     await appDb.flush();
   } catch (persistError) {
-    console.error("[DURABLE-MULTI-AGENT] mission snapshot persistence failed; task result remains in durable task table:", persistError);
+    console.error("[DURABLE-MULTI-AGENT] mission snapshot persistence failed; task results remain in durable task table:", persistError);
   }
 }
 
@@ -278,9 +331,7 @@ export async function processDurableAgents(maxWorkers = MAX_WORKERS) {
       const runRows = await db.query("SELECT objective_run_id FROM agent_tasks WHERE id=$1", [task.id]);
       const objectiveRunId = runRows[0]?.objective_run_id;
       if (objectiveRunId) await refreshObjectiveRun(db, String(objectiveRunId));
-      if (task.agentId === "researcher" && isBusinessResearchObjective(task.objective)) {
-        await persistBusinessMission(task, nextStatus, out.result, out.error);
-      }
+      await persistDurableMission(db, task, nextStatus, out.result, out.error);
     }
   }));
 
