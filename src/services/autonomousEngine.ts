@@ -8,6 +8,8 @@ import { understandAndPlanObjective, isExplicitRealEstateObjective, isGeneratedO
  * are offline, unreachable, or deployed in static hosting environments (e.g. Vercel).
  */
 
+class DurableMissionExecutionError extends Error {}
+
 export interface AutonomousSynthesisOptions {
   missionId: string;
   prompt: string;
@@ -55,22 +57,22 @@ export async function executeAutonomousPipeline(
               credentials: "same-origin",
             });
             const taskData = await taskResponse.json().catch(() => ({}));
-            if (!taskResponse.ok) throw new Error(taskData?.error || "Could not read durable mission status.");
+            if (!taskResponse.ok) throw new DurableMissionExecutionError(taskData?.error || "Could not read durable mission status.");
             const task = Array.isArray(taskData.tasks)
               ? taskData.tasks.find((item: any) => item.id === data.taskId)
               : undefined;
             if (task?.status === "completed" && task.result) {
               if (!isGeneratedObjectiveScopeCompatible(prompt, task.result)) {
-                throw new Error("The durable research result did not preserve the requested mission scope.");
+                throw new DurableMissionExecutionError("The durable research result did not preserve the requested mission scope.");
               }
               return buildMissionFromGenerated(missionId, prompt, task.result);
             }
             if (task?.status === "failed") {
-              throw new Error(typeof task.error === "string" ? task.error : "The durable workforce task failed.");
+              throw new DurableMissionExecutionError(typeof task.error === "string" ? task.error : "The durable workforce task failed.");
             }
             await new Promise((resolve) => setTimeout(resolve, 2000));
           }
-          throw new Error("The mission is still running in AgentStation's background workforce. Reopen the saved mission to reconnect to its durable task.");
+          throw new DurableMissionExecutionError("The mission is still running in AgentStation's background workforce. Reopen the saved mission to reconnect to its durable task.");
         }
         const generated = data.mission || (data.files ? data : null);
         if (data.success && generated) {
@@ -83,6 +85,7 @@ export async function executeAutonomousPipeline(
       }
     }
   } catch (err) {
+    if (err instanceof DurableMissionExecutionError) throw err;
     console.info('Backend server unreachable or static deployment detected. Engaging Autonomous Client-Side Synthesizer.');
   }
 
