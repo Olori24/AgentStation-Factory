@@ -1,0 +1,28 @@
+# Optional always-on workforce worker.
+# This is a separate persistent Render worker; it is not deployed by Vercel.
+# Applying this Blueprint creates a billable Render service. Review the plan and
+# approve it explicitly before provisioning. Recurring autonomous goals remain
+# disabled by default; queued durable agent tasks are processed continuously.
+services:
+  - type: worker
+    name: agentstation-workforce
+    runtime: node
+    plan: starter
+    buildCommand: npm ci && npm run build
+    startCommand: npm run worker
+    autoDeployTrigger: checksPass
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: WORKFORCE_WORKER_ENABLED
+        value: "true"
+      - key: AUTONOMY_ENABLED
+        value: "false"
+      - key: WORKER_POLL_MS
+        value: "5000"
+      - key: MULTI_AGENT_MAX_CONCURRENCY
+        value: "4"
+      - key: DATABASE_URL
+        sync: false
+      - key: AGENTIC_API_KEY
+        sync: false
