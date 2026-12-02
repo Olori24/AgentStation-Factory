@@ -11,10 +11,10 @@ export interface PlanGenerationResult {
 }
 
 export function isExplicitRealEstateObjective(prompt: string): boolean {
-  const match = /\\b(real estate|property developer|property development|property market|realty|housing development|commercial property)\\b/i.exec(prompt);
+  const match = /\b(real estate|property developer|property development|property market|realty|housing development|commercial property)\b/i.exec(prompt);
   if (!match || match.index === undefined) return false;
   const precedingContext = prompt.slice(Math.max(0, match.index - 100), match.index);
-  if (/\\b(incorrectly|wrong|unrelated|instead of|rather than|not|never|avoid|do not|don't|exclude|previous|stop|prevent|reject)\\b/i.test(precedingContext)) return false;
+  if (/\b(incorrectly|wrong|unrelated|instead of|rather than|not|never|avoid|do not|don't|exclude|previous|stop|prevent|reject)\b/i.test(precedingContext)) return false;
   return true;
 }
 
@@ -42,8 +42,7 @@ export function understandAndPlanObjective(prompt: string): PlanGenerationResult
   const lower = prompt.toLowerCase();
 
   // Flagship Lead Generation & Real Estate / B2B Outreach pattern
-  const isRealEstateLeadGen =
-    /\b(real estate|property developer|property development|property market|realty|housing development|commercial property)\b/i.test(lower);
+  const isRealEstateLeadGen = isExplicitRealEstateObjective(prompt);
 
   // Market Research / Competitive Dossier pattern
   const isMarketResearch =
