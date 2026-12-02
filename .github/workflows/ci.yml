@@ -35,6 +35,9 @@ jobs:
       - name: TypeScript typecheck
         run: npm run lint
 
+      - name: Mission integrity regression tests
+        run: npm run test:mission-integrity
+
       - name: Build (vite + esbuild)
         run: npm run build
 
