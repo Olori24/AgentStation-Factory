@@ -10,12 +10,31 @@ export interface PlanGenerationResult {
   campaign?: OutreachCampaign;
 }
 
+export function isExplicitRealEstateObjective(prompt: string): boolean {
+  return /\b(real estate|property developer|property development|property market|realty|housing development|commercial property)\b/i.test(prompt);
+}
+
+export function isGeneratedObjectiveScopeCompatible(prompt: string, generated: unknown): boolean {
+  const sourceIsRealEstate = isExplicitRealEstateObjective(prompt);
+  const plan = generated && typeof generated === 'object' ? generated as Record<string, unknown> : {};
+  const planningFields = {
+    summary: plan.summary,
+    objective: plan.objective,
+    objectiveBreakdown: plan.objectiveBreakdown,
+    subtasks: plan.subtasks,
+    plan: plan.plan,
+  };
+  const planText = JSON.stringify(planningFields).toLowerCase();
+  const generatedIsRealEstate = /\b(real estate|property developers?|property development|property market|realty|housing development|commercial property)\b/i.test(planText);
+  return sourceIsRealEstate === generatedIsRealEstate;
+}
+
 export function understandAndPlanObjective(prompt: string): PlanGenerationResult {
   const lower = prompt.toLowerCase();
 
   // Flagship Lead Generation & Real Estate / B2B Outreach pattern
   const isRealEstateLeadGen =
-    /\\b(real estate|property developer|property development|property market|realty|housing development|commercial property)\\b/i.test(lower);
+    /\b(real estate|property developer|property development|property market|realty|housing development|commercial property)\b/i.test(lower);
 
   // Market Research / Competitive Dossier pattern
   const isMarketResearch =
@@ -35,7 +54,7 @@ export function understandAndPlanObjective(prompt: string): PlanGenerationResult
   // prospects, spreadsheets, decision-makers or outreach.
   const isBusinessOperations =
     !isRealEstateLeadGen &&
-    /\\b(revenue|sales|prospect|lead generation|customer acquisition|business development|paying customer|outreach|sales pipeline|commercial growth)\\b/i.test(lower);
+    /\b(revenue|sales|prospect|lead generation|customer acquisition|business development|paying customer|outreach|sales pipeline|commercial growth)\b/i.test(lower);
 
   if (isRealEstateLeadGen) {
     const objective: TaskPlanObjective = {
