@@ -15,7 +15,12 @@ describe("workforce worker configuration", () => {
     assert.doesNotThrow(() => validateWorkforceWorkerConfig(config));
     assert.throws(() => validateWorkforceWorkerConfig(readWorkforceWorkerConfig({ ...validEnv, WORKFORCE_WORKER_ENABLED: "false" })), /WORKFORCE_WORKER_ENABLED/);
     assert.throws(() => validateWorkforceWorkerConfig(readWorkforceWorkerConfig({ ...validEnv, DATABASE_URL: "" })), /PostgreSQL DATABASE_URL/);
-    assert.throws(() => validateWorkforceWorkerConfig(readWorkforceWorkerConfig({ ...validEnv, AGENTIC_API_KEY: "" })), /AGENTIC_API_KEY/);
+    assert.throws(() => validateWorkforceWorkerConfig(readWorkforceWorkerConfig({ ...validEnv, AGENTIC_API_KEY: "", GEMINI_API_KEY: "" })), /AGENTIC_API_KEY or GEMINI_API_KEY/);
+  });
+
+  it("accepts the configured Gemini key when AgentRouter is not configured", () => {
+    const geminiOnly = { ...validEnv, AGENTIC_API_KEY: "", GEMINI_API_KEY: "configured" };
+    assert.doesNotThrow(() => validateWorkforceWorkerConfig(readWorkforceWorkerConfig(geminiOnly)));
   });
 
   it("bounds poll interval and concurrency to safe operational limits", () => {
