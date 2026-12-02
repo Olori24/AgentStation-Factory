@@ -73,9 +73,11 @@ QUALITY RULES:
   const candidate = response?.candidates?.[0];
   const groundingChunks = Array.isArray(candidate?.groundingMetadata?.groundingChunks)
     ? candidate.groundingMetadata.groundingChunks : [];
-  const groundedSources: GroundedSource[] = groundingChunks
-    .map((chunk: any) => ({ title: String(chunk?.web?.title || "Web source"), url: safeHttpUrl(chunk?.web?.uri) }))
-    .filter((source: any) => source.url);
+  const groundedSources: GroundedSource[] = groundingChunks.reduce((items: GroundedSource[], chunk: any) => {
+    const url = safeHttpUrl(chunk?.web?.uri);
+    if (url) items.push({ title: String(chunk?.web?.title || "Web source"), url });
+    return items;
+  }, []);
   const groundedUrls = new Set(groundedSources.map((source) => source.url));
   if (groundedUrls.size < 3) {
     throw new Error("Google Search did not return enough grounded source links. No business-research deliverable was marked complete.");
@@ -99,9 +101,11 @@ QUALITY RULES:
     all.findIndex((candidate) => candidate.url === source.url) === index
   );
   const modelSources = Array.isArray(data.sources) ? data.sources : [];
-  const citedSources = modelSources
-    .map((source: any) => ({ title: String(source.title || "Source"), url: safeHttpUrl(source.url) }))
-    .filter((source: any) => source.url && groundedUrls.has(source.url));
+  const citedSources: GroundedSource[] = modelSources.reduce((items: GroundedSource[], source: any) => {
+    const url = safeHttpUrl(source?.url);
+    if (url && groundedUrls.has(url)) items.push({ title: String(source.title || "Source"), url });
+    return items;
+  }, []);
   const sources = [...new Map([...citedSources, ...sourceRows].map((source) => [source.url, source])).values()];
 
   const segments = Array.isArray(data.customerSegments) ? data.customerSegments : [];
