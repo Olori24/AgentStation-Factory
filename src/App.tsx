@@ -39,6 +39,7 @@ import { DEFAULT_AGENTS, INITIAL_MISSION, GITHUB_REPO_INFO } from './data/defaul
 import { SAMPLE_MISSIONS } from './data/sampleMissions';
 import { SquadMission, AgentProfile, AgentRole, AgentLogEntry, WorkspaceFile, VideoProject, CiStatusInfo, TerminalStreamMessage } from './types';
 import { executeAutonomousPipeline, simulateSandboxCommand } from './services/autonomousEngine';
+import { understandAndPlanObjective } from './services/plannerEngine';
 
 function AgentStationApp() {
   const [missionHistory, setMissionHistory] = useState<SquadMission[]>(() => {
@@ -331,6 +332,15 @@ function AgentStationApp() {
 
   // Run autonomous multi-agent squad
   const handleExecutePrompt = async (promptText: string) => {
+    const proposedPlan = understandAndPlanObjective(promptText);
+    const approved = window.confirm(
+      `MISSION SCOPE CHECK\\n\\nYour exact request:\\n${promptText}\\n\\nAgentStation proposes:\\n${proposedPlan.objective.desiredOutcome}\\n\\nProceed only if this matches your request.`
+    );
+    if (!approved) {
+      showToast('Mission not started. Review or revise the objective before execution.');
+      return;
+    }
+
     setIsHomePromptMode(false);
     executionControlRef.current = 'running';
     setExecutionControl('running');
