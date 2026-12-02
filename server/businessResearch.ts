@@ -105,7 +105,7 @@ QUALITY RULES:
     all.findIndex((candidate) => candidate.url === source.url) === index
   );
   const suggestionHtml = String(candidate?.groundingMetadata?.searchEntryPoint?.renderedContent || "");
-  const searchSuggestions = Array.from(suggestionHtml.matchAll(/<a[^>]+href=["']([^"']+)["'][^>]*>([\\s\\S]*?)<\\/a>/gi))
+  const searchSuggestions = Array.from(suggestionHtml.matchAll(/<a[^>]+href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi))
     .map((match) => ({ url: safeHttpUrl(match[1]), title: match[2].replace(/<[^>]*>/g, "").trim() }))
     .filter((item) => item.url && item.title)
     .slice(0, 8);
