@@ -1071,7 +1071,7 @@ app.post("/api/terminal/exec", requireRole(["admin","engineer"]), async (req, re
 
 // Run Autonomous Multi-Agent Squad
 app.post("/api/agents/run", requireRole(["admin","engineer"]), async (req, res) => {
-  const { prompt, provider = "gemini", ollamaModel = "llama3" } = req.body || {};
+  const { prompt, provider = "gemini", ollamaModel = "llama3", missionId: requestedMissionId } = req.body || {};
   const ollamaUrl = process.env.OLLAMA_URL || (process.env.NODE_ENV !== "production" ? "http://127.0.0.1:11434" : "");
   if (!prompt || typeof prompt !== "string" || prompt.length > 20000) {
     return res.status(400).json({ error: "Missing or invalid prompt" });
@@ -1080,6 +1080,77 @@ app.post("/api/agents/run", requireRole(["admin","engineer"]), async (req, res) 
   const isBusinessOperationsTask =
     /\b(revenue operations|business development|customer acquisition|lead generation|prospecting|sales pipeline|paying customers|prospect research|outreach campaign)\b/i.test(prompt) &&
     !/\b(build|create|develop)\b.{0,40}\b(app|software|platform|api|system|dashboard)\b/i.test(prompt);
+  if (isBusinessOperationsTask && process.env.WORKFORCE_WORKER_ENABLED === "true") {
+    const user = (req as any).user;
+    const missionId = typeof requestedMissionId === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(requestedMissionId)
+      ? requestedMissionId
+      : `mission-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`;
+    if (!process.env.GEMINI_API_KEY?.trim()) {
+      return res.status(503).json({
+        success: false,
+        code: "BUSINESS_RESEARCH_PROVIDER_NOT_CONFIGURED",
+        error: "Grounded business research requires GEMINI_API_KEY in the persistent runtime.",
+      });
+    }
+
+    const existing = db.getMissionById(missionId);
+    if (existing && !db.canAccessMission(user, missionId)) {
+      return res.status(403).json({ success: false, error: "Forbidden" });
+    }
+    const now = new Date().toISOString();
+    const missionRecord = db.upsertMission({
+      id: missionId,
+      userId: existing?.userId || user.id,
+      organizationId: existing?.organizationId || user.organizationId,
+      title: "Business Research",
+      prompt,
+      status: "running",
+      currentStage: "Queued for durable grounded research",
+      progressPercent: 15,
+      files: [],
+      logs: [],
+      createdAt: existing?.createdAt || now,
+      metadata: { ...(existing?.metadata || {}), generatedMission: null, durableTaskStatus: "queued" },
+    });
+    try {
+      await db.flush();
+      const durable = await enqueueDurableAgents({
+        missionId,
+        tasks: [{ agentId: "researcher", objective: prompt }],
+      });
+      if (!durable) throw new Error("Durable PostgreSQL task queue is unavailable");
+      const task = durable.tasks[0];
+      db.upsertMission({
+        ...missionRecord,
+        metadata: { ...(missionRecord.metadata || {}), durableTaskId: task.id, durableTaskStatus: task.status },
+      });
+      await db.flush();
+      return res.status(202).json({
+        success: true,
+        durable: true,
+        queued: task.status !== "completed",
+        missionId,
+        taskId: task.id,
+        status: task.status,
+      });
+    } catch (error) {
+      db.upsertMission({
+        ...missionRecord,
+        status: "failed",
+        currentStage: "Durable research queue unavailable",
+        progressPercent: 0,
+        metadata: { ...(missionRecord.metadata || {}), durableTaskStatus: "failed", durableTaskError: "Unable to queue grounded research" },
+      });
+      await db.flush().catch(() => {});
+      console.error("[BUSINESS_RESEARCH] durable enqueue failed:", error instanceof Error ? error.message : String(error));
+      return res.status(503).json({
+        success: false,
+        code: "DURABLE_WORKFORCE_UNAVAILABLE",
+        error: "The durable workforce could not accept this mission. No research was marked complete.",
+      });
+    }
+  }
+
   if (isBusinessOperationsTask) {
     const researchAI = getGenAI();
     if (!researchAI) {
