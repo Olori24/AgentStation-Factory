@@ -140,12 +140,17 @@ class AutonomyScheduler {
 
   async start() {
     if (process.env.VERCEL === "1" || this.timer) return;
-    try { await this.tick(); this.lastTickAt = new Date().toISOString(); this.lastTickError = null; }
-    catch (e) { this.lastTickError = (e as Error).message; throw e; }
-    this.timer = setInterval(() => {
-      void this.tick().then(() => { this.lastTickAt = new Date().toISOString(); this.lastTickError = null; })
-        .catch((e) => { this.lastTickError = (e as Error).message; });
-    }, Number(process.env.AUTONOMY_TICK_MS || 15000));
+    const runTick = async () => {
+      try {
+        await this.tick();
+        this.lastTickAt = new Date().toISOString();
+        this.lastTickError = null;
+      } catch (e) {
+        this.lastTickError = (e as Error).message;
+      }
+    };
+    await runTick();
+    this.timer = setInterval(() => { void runTick(); }, Number(process.env.AUTONOMY_TICK_MS || 15000));
   }
 
   stop() {
