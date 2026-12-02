@@ -168,7 +168,16 @@ class AutonomyScheduler {
   }
 
   async status() {
-    const durable = Boolean(await getSql());
+    let durable = false;
+    try {
+      const db = await getSql();
+      if (db) {
+        await db`SELECT 1 AS worker_store_check`;
+        durable = true;
+      }
+    } catch (error) {
+      this.lastTickError = "PostgreSQL health check failed: " + (error as Error).message;
+    }
     const goals = durable ? await this.list() : this.goals;
     return {
       enabled: process.env.AUTONOMY_ENABLED === "true",
