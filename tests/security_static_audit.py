@@ -154,3 +154,13 @@ def test_workspace_tool_boundaries_and_audit_redaction():
     assert "redactForAudit" in tools
     assert "projectPath" not in tools
     assert "Sensitive file cannot be included in an artifact" in artifacts
+
+
+def test_autonomy_requires_explicit_opt_in_and_durable_production_store():
+    autonomy = read("server/autonomy.ts")
+    server = read("server.ts")
+    assert 'process.env.AUTONOMY_ENABLED !== "true"' in autonomy
+    assert 'enabled: process.env.AUTONOMY_ENABLED === "true"' in autonomy
+    assert 'if (process.env.AUTONOMY_ENABLED === "true") void autonomy.start();' in server
+    assert 'error: "Autonomy is disabled"' in server
+    assert 'Durable autonomy store unavailable' in autonomy

@@ -139,7 +139,7 @@ class AutonomyScheduler {
   }
 
   async start() {
-    if (process.env.VERCEL === "1" || this.timer) return;
+    if (process.env.AUTONOMY_ENABLED !== "true" || process.env.VERCEL === "1" || this.timer) return;
     const runTick = async () => {
       try {
         await this.tick();
@@ -162,7 +162,7 @@ class AutonomyScheduler {
     const durable = Boolean(await getSql());
     const goals = durable ? await this.list() : this.goals;
     return {
-      enabled: process.env.AUTONOMY_ENABLED !== "false",
+      enabled: process.env.AUTONOMY_ENABLED === "true",
       durableStore: durable,
       running: Boolean(this.timer),
       workerActive: Boolean(this.timer),
@@ -251,6 +251,9 @@ class AutonomyScheduler {
   }
 
   async tickOnce() {
+    if (process.env.AUTONOMY_ENABLED !== "true") {
+      throw new Error("Autonomy is disabled");
+    }
     try {
       await this.tick();
       this.lastTickAt = new Date().toISOString();
@@ -265,6 +268,9 @@ class AutonomyScheduler {
   private async tick() {
     const db = await getSql();
     if (!db) {
+      if (process.env.NODE_ENV === "production") {
+        throw new Error("Durable autonomy store unavailable");
+      }
       for (const g of this.goals.filter(x => x.status === "active" && Date.parse(x.nextRunAt) <= Date.now()).slice(0, MAX_CONCURRENCY)) {
         await this.local(g);
       }
