@@ -68,9 +68,37 @@ function sanitizeSchema(value: any): any {
   return output;
 }
 
+async function readBoundedResponseText(response: Response): Promise<string> {
+  const reader = response.body?.getReader();
+  if (!reader) {
+    const raw = await response.text();
+    if (raw.length > MAX_RESPONSE_CHARS) throw new Error("Enzonic MCP response exceeded the size limit");
+    return raw;
+  }
+
+  const decoder = new TextDecoder();
+  const chunks: string[] = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > MAX_RESPONSE_CHARS) {
+        await reader.cancel();
+        throw new Error("Enzonic MCP response exceeded the size limit");
+      }
+      chunks.push(decoder.decode(value, { stream: true }));
+    }
+    chunks.push(decoder.decode());
+    return chunks.join("");
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 async function readRpcPayload(response: Response): Promise<JsonRpcEnvelope | null> {
-  const raw = await response.text();
-  if (raw.length > MAX_RESPONSE_CHARS) throw new Error("Enzonic MCP response exceeded the size limit");
+  const raw = await readBoundedResponseText(response);
   if (!raw.trim()) return null;
 
   if ((response.headers.get("content-type") || "").includes("text/event-stream")) {
@@ -165,7 +193,7 @@ export async function enzonicListReadOnlyTools(): Promise<{
   configured: boolean;
   endpoint: string;
   accessMode: "read-only-filter";
-  tools: Array<{ name: string; description?: string; annotations?: any; inputSchema: any }>;
+  tools: Array<{ name: string; annotations?: any; inputSchema: any }>;
 }> {
   getToken();
   const sessionId = await initializeSession();
@@ -179,7 +207,6 @@ export async function enzonicListReadOnlyTools(): Promise<{
       .slice(0, 100)
       .map((tool) => ({
         name: tool.name,
-        description: typeof tool.description === "string" ? tool.description.slice(0, 2000) : undefined,
         annotations: { readOnlyHint: true, destructiveHint: tool.annotations?.destructiveHint === true, openWorldHint: tool.annotations?.openWorldHint === true },
         inputSchema: sanitizeSchema(tool.inputSchema || { type: "object", properties: {} }),
       })),
