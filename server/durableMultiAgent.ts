@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import { agentRouterChat } from "./agentRouter";
+import { workforceChat } from "./workforceProvider";
 import type { AgentTask } from "./multiAgent";
 import { instantiateObjectiveTemplate } from "./objectiveTemplates";
 
@@ -125,7 +125,7 @@ export async function enqueueDurableAgents(input: {
 async function execute(agent: any, task: AgentTask) {
   try {
     const result = await Promise.race([
-      agentRouterChat({ model: agent.model || undefined, system: agent.system_prompt, user: task.objective }),
+      workforceChat({ model: agent.model || undefined, system: agent.system_prompt, user: task.objective }),
       new Promise<never>((_, reject) => setTimeout(() => reject(new Error("Multi-agent execution timeout")), TIMEOUT_MS)),
     ]);
     return {
