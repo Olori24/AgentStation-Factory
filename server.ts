@@ -25,6 +25,7 @@ import { getAgentRouterConfigStatus, agentRouterWallet, agentRouterUsage } from 
 import { listObjectiveTemplates, getObjectiveTemplate, instantiateObjectiveTemplate } from "./server/objectiveTemplates";
 import { listSkills, getSkill, resolveSkills } from "./server/skillRegistry";
 import { runMiroFishSimulation } from "./server/simulationProvider";
+import { generateBusinessResearchMission } from "./server/businessResearch";
 
 dotenv.config();
 
@@ -247,8 +248,7 @@ app.get("/api/health", (_req, res) => {
   res.json({
     status: "ok",
     timestamp: new Date().toISOString(),
-  });
-});
+  });});
 
 // Helper to ensure git repo is initialized in sandbox container
 async function ensureGitRepo() {
@@ -497,8 +497,7 @@ app.get("/api/github/ci-status", async (_req, res) => {
   try {
     const ciStatus = await fetchLatestCiStatus();
     res.json({ success: true, ciStatus });
-  } catch (err: any) {
-    res.status(500).json({ success: false, error: publicError(500) });
+  } catch (err: any) {    res.status(500).json({ success: false, error: publicError(500) });
   }
 });
 
@@ -747,8 +746,7 @@ app.post("/api/github/push", requireRole(["admin","engineer"]), async (req, res)
       } catch (mergeErr: any) {
         // Attempt merge with -X ours to preserve current changes
         try {
-          await execAsync(
-            `git merge refs/remotes/origin/${targetBranch} -X ours --allow-unrelated-histories --no-edit -m "Merge remote-tracking branch 'origin/${targetBranch}' into ${targetBranch} (resolved with local)"`
+          await execAsync(            `git merge refs/remotes/origin/${targetBranch} -X ours --allow-unrelated-histories --no-edit -m "Merge remote-tracking branch 'origin/${targetBranch}' into ${targetBranch} (resolved with local)"`
           );
           auditSteps.push(`✓ Merged remote-tracking 'origin/${targetBranch}' with local resolution`);
         } catch (secondaryErr: any) {
@@ -997,8 +995,7 @@ app.post("/api/github/create-pr", requireRole(["admin","engineer"]), async (req,
         success: true,
         createdViaApi: false,
         prUrl: prCompareUrl,
-        message: "Compare view generated.",
-      });
+        message: "Compare view generated.",      });
     }
   } catch (err: any) {
     return res.status(500).json({ success: false, error: publicError(500) });
@@ -1082,11 +1079,30 @@ app.post("/api/agents/run", requireRole(["admin","engineer"]), async (req, res) 
     /\b(revenue operations|business development|customer acquisition|lead generation|prospecting|sales pipeline|paying customers|prospect research|outreach campaign)\b/i.test(prompt) &&
     !/\b(build|create|develop)\b.{0,40}\b(app|software|platform|api|system|dashboard)\b/i.test(prompt);
   if (isBusinessOperationsTask) {
-    return res.status(409).json({
-      success: false,
-      code: "BUSINESS_RESEARCH_WORKFLOW_UNAVAILABLE",
-      error: "This endpoint is a software-code generator, not a verified business-research executor. No code, research, prospects or tests were generated. Use the business planning workflow and report unavailable research capability honestly.",
-    });
+    const researchAI = getGenAI();
+    if (!researchAI) {
+      return res.status(503).json({
+        success: false,
+        code: "BUSINESS_RESEARCH_PROVIDER_NOT_CONFIGURED",
+        error: "Grounded business research requires the server-side GEMINI_API_KEY. No research or prospect verification was performed.",
+      });
+    }
+    try {
+      const researchMission = await generateBusinessResearchMission(researchAI, prompt);
+      return res.json({
+        success: true,
+        provider: "gemini-google-search-grounding",
+        source: "google_search_grounding",
+        mission: researchMission,
+      });
+    } catch (error: any) {
+      const message = typeof error?.message === "string" ? error.message.slice(0, 500) : "Grounded business research failed.";
+      return res.status(422).json({
+        success: false,
+        code: "BUSINESS_RESEARCH_VALIDATION_FAILED",
+        error: message,
+      });
+    }
   }
 
   const ai = getGenAI();
@@ -1247,8 +1263,7 @@ Return a valid JSON object matching EXACTLY this schema:
               stream: false,
             }),
           });
-          clearTimeout(timeout);
-          if (ollamaRes.ok) {
+          clearTimeout(timeout);          if (ollamaRes.ok) {
             const oData: any = await ollamaRes.json();
             if (oData.response) {
               let cleanOllamaText = oData.response.trim();
@@ -1497,8 +1512,7 @@ uvicorn>=0.27.0
 {
   "status": "READY",
   "verified_in_pytest": true,
-  "engine": "${titleWords}"
-}</pre>
+  "engine": "${titleWords}"}</pre>
       </div>
     </div>
   </div>
@@ -1748,7 +1762,6 @@ app.post("/api/missions", requireRole(["admin","engineer"]), (req: any, res) => 
     res.status(500).json({ success: false, error: publicError(500) });
   }
 });
-
 app.delete("/api/missions/:id", requireRole(["admin","engineer"]), (req: any, res) => {
   try {
     const id = String(req.params.id || "").trim();
@@ -1998,851 +2011,3 @@ jobs:
           echo "✓ Fullstack TypeScript build verified" >> $GITHUB_STEP_SUMMARY
           echo "✓ All agent artifacts confirmed production-ready" >> $GITHUB_STEP_SUMMARY
 `;
-
-    const workflowFile = path.join(workflowDir, "agentstation-ci.yml");
-    await fs.promises.writeFile(workflowFile, workflowContent, "utf8");
-
-    // Also write to workspace/.github/workflows/agentstation-ci.yml
-    const workspaceWorkflowDir = path.join(process.cwd(), "workspace", ".github", "workflows");
-    await fs.promises.mkdir(workspaceWorkflowDir, { recursive: true });
-    await fs.promises.writeFile(path.join(workspaceWorkflowDir, "agentstation-ci.yml"), workflowContent, "utf8");
-
-    // Git stage
-    try {
-      await execAsync("git add .github/workflows/agentstation-ci.yml");
-      await execAsync('git commit -m "ci: add AgentStation automated CI/CD verification workflow"');
-    } catch {}
-
-    res.json({
-      success: true,
-      path: ".github/workflows/agentstation-ci.yml",
-      message: "GitHub Actions CI/CD workflow installed and committed to Git.",
-    });
-  } catch (err: any) {
-    res.status(500).json({ success: false, error: publicError(500) });
-  }
-});
-
-// ==========================================
-// Phase 1: Relational Database & Multi-Tenant Auth
-// ==========================================
-
-
-app.get("/api/auth/me", (req: any, res) => {
-  if (!req.user) return res.status(401).json({ success: false, error: "Authentication required" });
-  const org = db.getOrganizations().find((item) => item.id === req.user.organizationId) || null;
-  res.setHeader("Cache-Control", "no-store");
-  res.json({ success: true, user: publicUser(req.user), organization: org });
-});
-
-app.get("/api/auth/users", requireRole(["admin"]), (_req, res) => {
-  res.json({
-    success: true,
-    users: db.getUsers().map(publicUser),
-    organizations: db.getOrganizations(),
-  });
-});
-
-app.post("/api/auth/switch", requireRole(["admin"]), (_req, res) => {
-  return res.status(410).json({ success: false, error: "Profile switching is disabled in production." });
-});
-
-app.get("/api/db/metrics", requireRole(["admin"]), (_req, res) => {
-  res.json({
-    success: true,
-    metrics: db.getMetrics(),
-  });
-});
-
-app.get("/api/db/snapshot", requireRole(["admin"]), (_req, res) => {
-  res.json({
-    success: true,
-    snapshot: { ...db.getSnapshot(), users: db.getSnapshot().users.map(publicUser) },
-  });
-});
-
-// ==========================================
-// Phase 2: Real-time Streaming (SSE) Engine
-// ==========================================
-app.get("/api/stream/events", requireRole(["admin","engineer","reviewer"]), (req, res) => {
-  const clientId = `client-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-  streaming.registerClient(clientId, res);
-});
-
-app.post("/api/stream/test-emit", requireRole(["admin"]), (req, res) => {
-  const { agent = "Atlas", thought = "Real-time squad telemetry active." } = req.body || {};
-  streaming.streamAgentThought("test-channel", agent, thought);
-  res.json({ success: true, broadcastedTo: streaming.getConnectedClientCount() });
-});
-
-// ==========================================
-// Phase 3: Background Queue Workers & Jobs API
-// ==========================================
-jobQueue.registerWorker("sandbox_test", async (job, updateProgress) => {
-  if (process.env.TERMINAL_EXECUTION_ENABLED !== "true") throw new Error("Sandbox execution is disabled in this environment.");
-  updateProgress(20, "Mounting isolated sandbox filesystem...");
-  const payload = (job.payload || {}) as any;
-  const { command = "python3 tests/test_mission_sandbox.py", missionId, files, timeoutMs } = payload;
-  updateProgress(50, `Spawning process: ${command}`);
-  const result = await executeSandboxedCommand(command, { missionId, files, timeoutMs });
-  updateProgress(90, "Parsing exit code & sandbox logs...");
-  return result;
-});
-
-jobQueue.registerWorker("mission_synthesis", async (job, updateProgress) => {
-  updateProgress(15, "Atlas: Formulating architecture specification...");
-  streaming.streamAgentThought(job.missionId || "m-1", "Atlas", "Formulating architecture blueprint.");
-  await new Promise((r) => setTimeout(r, 400));
-
-  updateProgress(50, "Cypher: Generating typed modules and test suites...");
-  streaming.streamAgentThought(job.missionId || "m-1", "Cypher", "Synthesizing production files with strict types.");
-  await new Promise((r) => setTimeout(r, 600));
-
-  updateProgress(80, "Sentinel: Performing static verification and test coverage audit...");
-  streaming.streamAgentThought(job.missionId || "m-1", "Sentinel", "Running automated QA verification audit.");
-  await new Promise((r) => setTimeout(r, 400));
-
-  updateProgress(100, "Squad handoff complete.");
-  return { synthesized: true, missionId: job.missionId };
-});
-
-jobQueue.registerWorker("video_render", async (job, updateProgress) => {
-  updateProgress(30, "Compiling kinetic typography keyframes...");
-  await new Promise((r) => setTimeout(r, 400));
-  updateProgress(70, "Synthesizing dynamic audio narration script...");
-  await new Promise((r) => setTimeout(r, 400));
-  updateProgress(100, "Storyboard manifest compilation finished.");
-  db.incrementMetric("totalVideosRendered");
-  return { rendered: true, format: "webm/mp4", durationSec: (job.payload as any)?.duration || 16 };
-});
-
-jobQueue.registerWorker("github_sync", async (job, updateProgress) => {
-  updateProgress(40, "Packaging workspace files into Git commit...");
-  await new Promise((r) => setTimeout(r, 400));
-  updateProgress(85, "Creating remote branch & pull request...");
-  await new Promise((r) => setTimeout(r, 400));
-  db.incrementMetric("totalGitCommits");
-  return { pushed: true, targetRepo: "Olori24/AgentStation" };
-});
-
-app.get("/api/jobs", requireRole(["admin"]), (_req, res) => {
-  res.json({
-    success: true,
-    stats: jobQueue.getStats(),
-    jobs: jobQueue.getAllJobs(30),
-  });
-});
-
-app.get("/api/jobs/:id", requireRole(["admin"]), (req, res) => {
-  const job = jobQueue.getJob(req.params.id);
-  if (!job) {
-    return res.status(404).json({ success: false, error: "Job not found" });
-  }
-  res.json({ success: true, job });
-});
-
-app.post("/api/jobs/enqueue", requireRole(["admin","engineer"]), (req, res) => {
-  const { type, payload = {}, missionId } = req.body || {};
-  if (!type) {
-    return res.status(400).json({ success: false, error: "Job type is required" });
-  }
-  const job = jobQueue.enqueue(type, payload, { missionId });
-  res.status(202).json({
-    success: true,
-    jobId: job.id,
-    status: job.status,
-    message: `Job ${job.id} (${type}) enqueued into background worker pool.`,
-  });
-});
-
-jobQueue.registerWorker("autonomous_mission", async (job, updateProgress) => {
-  const payload = (job.payload || {}) as any;
-  const missionId = "autonomous-" + job.id;
-  const objective = String(payload.objective || "").trim();
-  if (!objective) throw new Error("Autonomous objective is empty");
-  updateProgress(10, "Autonomy: creating durable mission plan...");
-  db.upsertMission({ id: missionId, prompt: objective, status: "running", currentStage: "Autonomous Scheduler", progressPercent: 10, files: [], logs: [], createdAt: new Date().toISOString(), gitBranch: "main", gitCommitMessage: "autonomous: " + objective.slice(0, 60) });
-  updateProgress(30, "Atlas: planning autonomous mission...");
-  await AgentOrchestrator.planMission(missionId, objective);
-  updateProgress(50, "Squad: executing mission...");
-  await AgentOrchestrator.executeMission(missionId, { autoApproveSafeTools: payload.autoApproveSafeTools !== false, provider: payload.provider || "gemini", model: payload.model });
-  updateProgress(100, "Autonomous mission completed.");
-  return { missionId, goalId: payload.goalId };
-});
-
-// ==========================================
-// Phase 4: Isolated Sandbox Execution API
-// ==========================================
-app.post("/api/sandbox/execute", requireRole(["admin","engineer"]), async (req: any, res) => {
-  try {
-    if (!isSandboxExecutionEnabled()) return res.status(503).json({ success: false, error: "Sandbox execution is disabled in this environment." });
-    const { command, timeoutMs = 30000, missionId, files } = req.body || {};
-    if (typeof command !== "string" || command.length > 20000 || typeof missionId !== "string" || !db.canAccessMission(req.user, missionId)) {
-      return res.status(400).json({ success: false, error: "Valid command and authorized missionId are required" });
-    }
-    if (!Array.isArray(files) || files.length > 200) return res.status(400).json({ success: false, error: "Invalid sandbox files" });
-    const result = await terminalWs.runAndStreamCommand(command, { timeoutMs, missionId, files });
-    res.json({ success: true, execution: result });
-  } catch (err: any) {
-    res.status(500).json({ success: false, error: publicError(500) });
-  }
-});
-
-// ==========================================
-// Phase 5: Cloud Object Artifacts & Bundler
-// ==========================================
-app.post("/api/artifacts/bundle", requireRole(["admin","engineer"]), async (req, res) => {
-  try {
-    const { missionId, missionTitle = "Autonomous Project", files = [] } = req.body || {};
-    if (!missionId || !db.canAccessMission(req.user, String(missionId))) {
-      return res.status(403).json({ success: false, error: "Forbidden" });
-    }
-    if (!Array.isArray(files) || files.length > 200) {
-      return res.status(400).json({ success: false, error: "Invalid files payload" });
-    }
-    const totalBytes = files.reduce((sum: number, file: any) => sum + Buffer.byteLength(String(file?.content || ""), "utf8"), 0);
-    if (totalBytes > 20 * 1024 * 1024) {
-      return res.status(413).json({ success: false, error: "Artifact payload too large" });
-    }
-    const meta = await generateMissionBundle(String(missionId), String(missionTitle).slice(0, 200), files);
-    res.json({ success: true, artifact: meta });
-  } catch (err: any) {
-    res.status(500).json({ success: false, error: publicError(500) });
-  }
-});
-
-app.get("/api/artifacts", requireRole(["admin","engineer","reviewer"]), (req, res) => {
-  const missionId = req.query.missionId as string | undefined;
-  if (missionId && !db.canAccessMission(req.user, missionId)) return res.status(403).json({ success: false, error: "Forbidden" });
-  if (!missionId && req.user.role !== "admin") return res.status(403).json({ success: false, error: "missionId is required" });
-  const list = listArtifacts(missionId);
-  res.json({ success: true, count: list.length, artifacts: list });
-});
-
-app.get("/api/artifacts/download/:id", requireRole(["admin","engineer","reviewer"]), (req, res) => {
-  const artifact = getArtifact(req.params.id);
-  if (!artifact) {
-    return res.status(404).send("Artifact not found");
-  }
-  if (!db.canAccessMission(req.user, artifact.meta.missionId)) return res.status(403).send("Forbidden");
-  res.setHeader("Content-Type", "application/zip");
-  res.setHeader("Content-Disposition", `attachment; filename="${artifact.meta.name}"`);
-  res.send(artifact.buffer);
-});
-
-// ==========================================
-// Persistent 24/7 Autonomy Control Plane
-// ==========================================
-app.get("/api/agentrouter/status", requireRole(["admin","engineer","reviewer"]), (_req, res) => {
-  res.json({ success: true, provider: "agentrouter", ...getAgentRouterConfigStatus() });
-});
-
-app.get("/api/agentrouter/wallet", requireRole(["admin"]), async (_req, res) => {
-  try {
-    const wallet = await agentRouterWallet();
-    res.json({ success: true, wallet });
-  } catch (err: any) {
-    res.status(502).json({ success: false, error: publicError(502) });
-  }
-});
-
-app.get("/api/agentrouter/usage", requireRole(["admin"]), async (req, res) => {
-  try {
-    const limit = Number(req.query.limit || 20);
-    const usage = await agentRouterUsage(Number.isFinite(limit) ? limit : 20);
-    res.json({ success: true, usage });
-  } catch (err: any) {
-    res.status(502).json({ success: false, error: publicError(502) });
-  }
-});
-
-app.get("/api/autonomy/heartbeat", async (req, res) => {
-  const configuredSecret = process.env.CRON_SECRET?.trim();
-  const authorization = String(req.headers.authorization || "").trim();
-  const suppliedSecret = authorization.startsWith("Bearer ")
-    ? authorization.slice(7).trim()
-    : "";
-  if (!configuredSecret || suppliedSecret !== configuredSecret) {
-    return res.status(401).json({ success: false, error: "Unauthorized heartbeat" });
-  }
-  if (process.env.AUTONOMY_ENABLED !== "true") {
-    return res.status(503).json({ success: false, error: "Autonomy is disabled" });
-  }
-  try {
-    const status = await autonomy.tickOnce();
-    res.json({ success: true, status, timestamp: new Date().toISOString() });
-  } catch (err: any) {
-    console.error("[AUTONOMY] heartbeat failed:", err);
-    res.status(500).json({ success: false, error: publicError(500) });
-  }
-});
-
-app.get("/api/autonomy/status", requireRole(["admin"]), async (_req, res) => res.json({ success: true, status: await autonomy.status() }));
-app.get("/api/autonomy/goals", requireRole(["admin"]), async (_req, res) => res.json({ success: true, goals: await autonomy.list() }));
-app.post("/api/autonomy/goals", requireRole(["admin"]), async (req, res) => {
-  try { res.status(201).json({ success: true, goal: await autonomy.create(req.body || {}) }); }
-  catch (err:any) { res.status(400).json({ success:false, error:err.message }); }
-});
-app.patch("/api/autonomy/goals/:id", requireRole(["admin"]), async (req, res) => {
-  const goal = await autonomy.update(req.params.id, req.body || {});
-  if (!goal) return res.status(404).json({ success:false, error:"Goal not found" });
-  res.json({ success:true, goal });
-});
-app.delete("/api/autonomy/goals/:id", requireRole(["admin"]), async (req, res) => res.json({ success:true, removed:await autonomy.remove(req.params.id) }));
-app.post("/api/autonomy/goals/:id/run", requireRole(["admin"]), async (req, res) => {
-  try {
-    const goal = await autonomy.triggerGoalNow(req.params.id);
-    if (!goal) return res.status(404).json({ success: false, error: "Goal not found" });
-    res.json({ success: true, goal });
-  } catch (err: any) {
-    res.status(500).json({ success: false, error: publicError(500) });
-  }
-});
-
-app.get("/api/skills", (_req, res) => res.json({ success: true, skills: listSkills() }));
-app.get("/api/skills/:id", (req, res) => {
-  const skill = getSkill(req.params.id);
-  if (!skill) return res.status(404).json({ success: false, error: "Skill not found" });
-  res.json({ success: true, skill });
-});
-app.post("/api/skills/resolve", (req, res) => {
-  const ids = Array.isArray(req.body?.skillIds) ? req.body.skillIds : [];
-  const x = resolveSkills(ids);
-  res.status(x.missing.length ? 400 : 200).json({ success: x.missing.length === 0, ...x });
-});
-app.post("/api/simulations/mirofish", requireRole(["admin","engineer"]), async (req, res) => {
-  try {
-    const result = await runMiroFishSimulation(req.body || {});
-    res.json({ success: true, ...result });
-  } catch (e: any) {
-    const message = e instanceof Error ? e.message : "Simulation failed";
-    const unavailable = message.includes("not configured");
-    res.status(unavailable ? 503 : 400).json({ success: false, simulated: true, error: message });
-  }
-});
-app.get("/api/companies", requireRole(["admin"]), (_req, res) => {
-  return res.status(410).json({ success: false, error: "Company control-plane storage is disabled until its PostgreSQL schema is provisioned." });
-});
-app.post("/api/companies", requireRole(["admin"]), (_req, res) => {
-  return res.status(410).json({ success: false, error: "Company control-plane storage is disabled until its PostgreSQL schema is provisioned." });
-});
-
-app.get("/api/missions/:id", (req: any, res) => {
-  const mission = db.getMissionById(String(req.params.id || ""));
-  if (!mission || !db.canAccessMission(req.user, mission.id)) {
-    return res.status(404).json({ success: false, error: "Mission not found" });
-  }
-  res.json({ success: true, mission });
-});
-
-app.post("/api/missions/:id/start", requireRole(["admin","engineer"]), (req: any, res) => {
-  const id = String(req.params.id || "");
-  const mission = db.getMissionById(id);
-  if (!mission || !db.canAccessMission(req.user, id)) return res.status(404).json({ success: false, error: "Mission not found" });
-  const updated = db.upsertMission({ ...mission, status: "running", currentStage: "running", updatedAt: new Date().toISOString() });
-  res.json({ success: true, mission: updated });
-});
-
-app.get("/api/objectives/templates", (_req, res) => {
-  res.json({ success: true, templates: listObjectiveTemplates() });
-});
-
-app.get("/api/objectives/templates/:id", (req, res) => {
-  const template = getObjectiveTemplate(req.params.id);
-  if (!template) return res.status(404).json({ success: false, error: "Template not found" });
-  res.json({ success: true, template });
-});
-
-app.post("/api/objectives/instantiate", requireRole(["admin","engineer","reviewer"]), (req, res) => {
-  try {
-    const { templateId, variables = {} } = req.body || {};
-    const instantiated = instantiateObjectiveTemplate(String(templateId || ""), variables);
-    res.json({ success: true, instantiated });
-  } catch (err: any) {
-    res.status(400).json({ success: false, error: publicError(400) });
-  }
-});
-
-app.get("/api/agents", requireRole(["admin","engineer","reviewer"]), async (_req, res) => {
-  const durable = await listDurableAgents();
-  res.json({ success: true, agents: durable || await listAgents() });
-});
-
-app.get("/api/agents/tasks", requireRole(["admin","engineer","reviewer"]), async (req, res) => {
-  const missionId = typeof req.query.missionId === "string" ? req.query.missionId : undefined;
-  const durable = await listDurableTasks(missionId);
-  res.json({ success: true, tasks: durable || await listTasks(missionId) });
-});
-
-app.post("/api/agents/dispatch", requireRole(["admin","engineer"]), async (req, res) => {
-  try {
-    const durable = await enqueueDurableAgents(req.body || {});
-    const result = durable || await dispatchAgents(req.body || {});
-    res.status(202).json({ success: true, durable: Boolean(durable), ...result });
-  } catch (err: any) {
-    res.status(400).json({ success: false, error: publicError(400) });
-  }
-});
-
-
-// ==========================================
-// Phase 6: Autonomous Agent Orchestration & Tool Execution API
-// ==========================================
-
-// Plan a mission into structured subtasks
-app.post("/api/tasks/plan", requireRole(["admin","engineer"]), async (req, res) => {
-  try {
-    const { prompt, missionId = `mission-${Date.now()}` } = req.body || {};
-    if (!prompt) {
-      return res.status(400).json({ success: false, error: "Task prompt is required." });
-    }
-
-    // Ensure mission record is initialized in the database
-    let mission = db.getMissionById(missionId);
-    if (mission && !db.canAccessMission(req.user, missionId)) return res.status(403).json({ success: false, error: "Forbidden" });
-    if (!mission) {
-      db.upsertMission({
-        id: missionId,
-        prompt,
-        createdAt: new Date().toISOString(),
-        status: 'running',
-        currentStage: 'Subtask Generation & Autonomous Planning',
-        progressPercent: 10,
-        files: [],
-        execution: {
-          command: 'pytest -v tests/',
-          stdout: 'Initializing plan...',
-          exitCode: 0,
-          testsPassed: 0,
-          testsFailed: 0,
-          durationMs: 0,
-        },
-        video: {
-          title: 'Autonomous Execution',
-          hook: 'Autonomous Squad Active',
-          subtitle: prompt,
-          scenes: [],
-          totalDurationSec: 16,
-          audioScript: '',
-          soundtrackMood: 'energetic-tech',
-        },
-        logs: [],
-        gitBranch: 'main',
-        gitCommitMessage: `feat: autonomous execution for "${prompt.slice(0, 40)}"`,
-        userId: req.user.id,
-        organizationId: req.user.organizationId,
-      });
-    }
-
-    const plan = await AgentOrchestrator.planMission(missionId, prompt);
-    res.json({ success: true, plan });
-  } catch (err: any) {
-    res.status(500).json({ success: false, error: publicError(500) });
-  }
-});
-
-// Start autonomous execution loop
-app.post("/api/tasks/execute", requireRole(["admin","engineer"]), async (req, res) => {
-  try {
-    const { missionId, prompt, options = {} } = req.body || {};
-    if (!missionId) {
-      return res.status(400).json({ success: false, error: "missionId is required." });
-    }
-
-    let mission = db.getMissionById(missionId);
-    if (mission && !db.canAccessMission(req.user, missionId)) return res.status(403).json({ success: false, error: "Forbidden" });
-    if (!mission && prompt) {
-      mission = db.upsertMission({
-        id: missionId,
-        prompt,
-        createdAt: new Date().toISOString(),
-        status: 'running',
-        currentStage: 'Planning & Subtask Generation',
-        progressPercent: 5,
-        files: [],
-        execution: {
-          command: 'pytest -v',
-          stdout: 'Initializing sandbox test runner...',
-          exitCode: 0,
-          testsPassed: 0,
-          testsFailed: 0,
-          durationMs: 0,
-        },
-        video: {
-          title: 'Autonomous Execution',
-          hook: 'Autonomous Squad Active',
-          subtitle: prompt,
-          scenes: [],
-          totalDurationSec: 16,
-          audioScript: '',
-          soundtrackMood: 'energetic-tech',
-        },
-        logs: [],
-        gitBranch: 'main',
-        gitCommitMessage: `feat: autonomous execution for "${prompt.slice(0, 40)}"`,
-        userId: req.user.id,
-        organizationId: req.user.organizationId,
-      });
-    }
-
-    if (!mission) return res.status(404).json({ success: false, error: "Mission not found" });
-    const safeOptions = {
-      provider: options?.provider === "gemini" || options?.provider === "ollama" || options?.provider === "agentrouter" ? options.provider : undefined,
-      model: typeof options?.model === "string" ? options.model.slice(0, 200) : undefined,
-      autoApproveSafeTools: typeof options?.autoApproveSafeTools === "boolean" ? options.autoApproveSafeTools : undefined,
-    };
-    // Launch background execution loop
-    AgentOrchestrator.executeMission(missionId, safeOptions).catch(() => {
-      console.error('[API Execute Error]');
-    });
-
-    res.json({
-      success: true,
-      missionId,
-      message: 'Autonomous multi-agent execution loop launched.',
-    });
-  } catch (err: any) {
-    res.status(500).json({ success: false, error: publicError(500) });
-  }
-});
-
-// Inspect a task/mission with subtasks, tool executions, files, approvals
-app.get("/api/tasks/:id", (req: any, res) => {
-  const missionId = req.params.id;
-  const mission = db.getMissionById(missionId);
-  if (!mission) {
-    return res.status(404).json({ success: false, error: "Task/mission not found" });
-  }
-
-  if (!db.canAccessMission(req.user, missionId)) return res.status(403).json({ success: false, error: "Forbidden" });
-
-  const subtasks = db.getSubtasks(missionId);
-  const toolExecutions = db.getToolExecutions(missionId);
-  const approvals = db.getApprovals(missionId);
-  const files = db.getFilesByMission(missionId);
-  const logs = db.getLogsByMission(missionId);
-
-  res.json({
-    success: true,
-    task: {
-      ...mission,
-      subtasks,
-      toolExecutions,
-      approvals,
-      files,
-      logs,
-    },
-  });
-});
-
-// Task execution controls
-app.post("/api/tasks/:id/pause", requireRole(["admin","engineer"]), (req, res) => {
-  if (!db.canAccessMission(req.user, req.params.id)) return res.status(403).json({ success: false, error: "Forbidden" });
-  const success = AgentOrchestrator.pauseMission(req.params.id);
-  res.json({ success, message: success ? "Task paused." : "Task not currently active or already paused." });
-});
-
-app.post("/api/tasks/:id/resume", requireRole(["admin","engineer"]), (req, res) => {
-  if (!db.canAccessMission(req.user, req.params.id)) return res.status(403).json({ success: false, error: "Forbidden" });
-  const success = AgentOrchestrator.resumeMission(req.params.id);
-  res.json({ success, message: success ? "Task resumed." : "Task not currently paused." });
-});
-
-app.post("/api/tasks/:id/cancel", requireRole(["admin","engineer"]), (req, res) => {
-  if (!db.canAccessMission(req.user, req.params.id)) return res.status(403).json({ success: false, error: "Forbidden" });
-  const success = AgentOrchestrator.cancelMission(req.params.id);
-  res.json({ success, message: success ? "Task cancelled." : "Task not active." });
-});
-
-app.get("/api/tasks/:id/subtasks", (req: any, res) => {
-  if (!db.canAccessMission(req.user, req.params.id)) return res.status(403).json({ success: false, error: "Forbidden" });
-  const subtasks = db.getSubtasks(req.params.id);
-  res.json({ success: true, subtasks });
-});
-
-// Operator Approval endpoint
-app.post("/api/tasks/:id/approve", requireRole(["admin"]), (req: any, res) => {
-  const { approvalId, approved = true } = req.body || {};
-  const missionId = String(req.params.id || "");
-  if (!approvalId) {
-    return res.status(400).json({ success: false, error: "approvalId is required." });
-  }
-  if (!db.canAccessMission(req.user, missionId)) return res.status(403).json({ success: false, error: "Forbidden" });
-  const approval = db.getApprovalById(String(approvalId));
-  if (!approval || approval.missionId !== missionId) {
-    return res.status(404).json({ success: false, error: "Approval request not found." });
-  }
-  const result = db.resolveApproval(String(approvalId), Boolean(approved), req.user.id);
-  if (!result) {
-    return res.status(404).json({ success: false, error: "Approval request not found." });
-  }
-  res.json({ success: true, approval: result });
-});
-
-// Tool Registry: list all available tools & schema
-app.get("/api/tools", requireRole(["admin","engineer","reviewer"]), (_req, res) => {
-  res.json({
-    success: true,
-    count: TOOL_DEFINITIONS.length,
-    tools: TOOL_DEFINITIONS,
-  });
-});
-
-// Direct Tool Execution endpoint
-app.post("/api/tools/execute", requireRole(["admin","engineer"]), async (req, res) => {
-  try {
-    const { toolName, input = {}, missionId = "manual-run", agentRole = "system", skipApprovalCheck = false } = req.body || {};
-    if (!toolName) {
-      return res.status(400).json({ success: false, error: "toolName is required." });
-    }
-
-    const result = await ToolExecutionEngine.executeTool({
-      missionId,
-      agentRole,
-      toolName,
-      input,
-      skipApprovalCheck,
-    });
-
-    res.json({ success: result.success, execution: result });
-  } catch (err: any) {
-    res.status(500).json({ success: false, error: publicError(500) });
-  }
-});
-
-// Approvals query
-app.get("/api/approvals", (req: any, res) => {
-  const missionId = typeof req.query.missionId === "string" ? req.query.missionId : undefined;
-  if (missionId && !db.canAccessMission(req.user, missionId)) return res.status(403).json({ success: false, error: "Forbidden" });
-  if (!missionId && req.user.role !== "admin") return res.status(403).json({ success: false, error: "missionId is required" });
-  const approvals = db.getApprovals(missionId);
-  res.json({ success: true, approvals });
-});
-
-// User settings
-app.get("/api/settings", (req: any, res) => {
-  const user = req.user;
-  if (!user) return res.status(401).json({ success: false, error: "Authentication required" });
-  const settings = db.getUserSettings(user.id);
-  res.json({ success: true, settings });
-});
-
-app.post("/api/settings", (req: any, res) => {
-  const user = req.user;
-  if (!user) return res.status(401).json({ success: false, error: "Authentication required" });
-  const body = req.body && typeof req.body === "object" ? req.body : {};
-  const patch: any = {};
-  if (body.defaultProvider === "gemini" || body.defaultProvider === "ollama") patch.defaultProvider = body.defaultProvider;
-  for (const key of ["ollamaModel", "geminiModel"]) {
-    if (typeof body[key] === "string" && body[key].length <= 200) patch[key] = body[key].trim();
-  }
-  if (typeof body.safeMode === "boolean") patch.safeMode = body.safeMode;
-  if (typeof body.autoApproveSafeTools === "boolean") patch.autoApproveSafeTools = body.autoApproveSafeTools;
-  if (Number.isInteger(body.maxSubtasksPerMission)) patch.maxSubtasksPerMission = Math.min(Math.max(body.maxSubtasksPerMission, 1), 50);
-  if (Number.isInteger(body.executionTimeoutSec)) patch.executionTimeoutSec = Math.min(Math.max(body.executionTimeoutSec, 5), 600);
-  // Client-supplied Ollama endpoints are never persisted or used in production.
-  patch.ollamaUrl = process.env.OLLAMA_URL || "";
-  const updated = db.updateUserSettings(user.id, patch);
-  res.json({ success: true, settings: updated });
-});
-
-// Direct file management
-app.get("/api/files/download", async (req: any, res) => {
-  try {
-    const relPath = req.query.path as string;
-    const missionId = req.query.missionId as string;
-    if (!relPath || !missionId) return res.status(400).send("Path and missionId required");
-    if (!db.canAccessMission(req.user, missionId)) return res.status(403).send("Forbidden");
-    const workspaceDir = path.resolve(process.cwd(), "workspace");
-    const target = path.join(workspaceDir, relPath);
-    const relativeTarget = path.relative(workspaceDir, target);
-    if (relativeTarget.startsWith("..") || path.isAbsolute(relativeTarget) || !fs.existsSync(target)) {
-      return res.status(404).send("File not found");
-    }
-    res.download(target);
-  } catch (err: any) {
-    res.status(500).send(publicError(500));
-  }
-});
-
-app.post("/api/files/save", requireRole(["admin","engineer"]), async (req, res) => {
-  try {
-    const { path: relPath, content, missionId } = req.body || {};
-    if (!missionId || !db.canAccessMission(req.user, missionId)) return res.status(403).json({ success: false, error: "Forbidden" });
-    if (!relPath || typeof content !== "string") {
-      return res.status(400).json({ success: false, error: "path and content required" });
-    }
-    const workspaceDir = path.resolve(process.cwd(), "workspace");
-    const safeRel = String(relPath).replace(/^[\\\/]+/, "");
-    const target = path.resolve(workspaceDir, safeRel);
-    const relativeTarget = path.relative(workspaceDir, target);
-    if (relativeTarget.startsWith("..") || path.isAbsolute(relativeTarget)) {
-      return res.status(403).json({ success: false, error: "Access denied" });
-    }
-    await fs.promises.mkdir(path.dirname(target), { recursive: true });
-    await fs.promises.writeFile(target, content, "utf8");
-    const sizeBytes = Buffer.byteLength(content, "utf8");
-    streaming.emitToMission(missionId || "workspace", {
-      type: "file_saved",
-      path: safeRel,
-      sizeBytes,
-      timestamp: new Date().toISOString(),
-    });
-    res.json({ success: true, path: safeRel, sizeBytes, savedAt: new Date().toISOString() });
-  } catch (err: any) {
-    res.status(500).json({ success: false, error: publicError(500) });
-  }
-});
-
-app.post("/api/files/save-batch", requireRole(["admin","engineer"]), async (req, res) => {
-  try {
-    const { files = [], missionId } = req.body || {};
-    if (!missionId || !db.canAccessMission(req.user, missionId)) return res.status(403).json({ success: false, error: "Forbidden" });
-    if (!Array.isArray(files) || files.length > 200) {
-      return res.status(400).json({ success: false, error: "Invalid files array" });
-    }
-    const totalBytes = files.reduce((sum: number, f: any) => sum + (typeof f?.content === "string" ? Buffer.byteLength(f.content, "utf8") : 0), 0);
-    if (totalBytes > 20 * 1024 * 1024) return res.status(413).json({ success: false, error: "File payload too large" });
-    const workspaceDir = path.resolve(process.cwd(), "workspace");
-    let savedCount = 0;
-    for (const f of files) {
-      if (!f || typeof f.content !== "string" || Buffer.byteLength(f.content, "utf8") > 2 * 1024 * 1024) continue;
-      const safeRel = String(f.path || f.name || "").replace(/^[\\\/]+/, "");
-      if (!safeRel) continue;
-      const target = path.resolve(workspaceDir, safeRel);
-      const relativeTarget = path.relative(workspaceDir, target);
-      if (relativeTarget.startsWith("..") || path.isAbsolute(relativeTarget)) continue;
-      await fs.promises.mkdir(path.dirname(target), { recursive: true });
-      await fs.promises.writeFile(target, f.content, "utf8");
-      savedCount++;
-    }
-    streaming.emitToMission(missionId || "workspace", {
-      type: "workspace_synced",
-      savedCount,
-      timestamp: new Date().toISOString(),
-    });
-    res.json({ success: true, savedCount, savedAt: new Date().toISOString() });
-  } catch (err: any) {
-    res.status(500).json({ success: false, error: publicError(500) });
-  }
-});
-
-app.get("/api/files/tree", requireRole(["admin"]), async (_req, res) => {
-  try {
-    const workspaceDir = path.resolve(process.cwd(), "workspace");
-    await fs.promises.mkdir(workspaceDir, { recursive: true });
-
-    const inferLang = (name: string): string => {
-      if (name.endsWith(".py")) return "python";
-      if (name.endsWith(".ts") || name.endsWith(".tsx")) return "typescript";
-      if (name.endsWith(".html")) return "html";
-      if (name.endsWith(".css")) return "css";
-      if (name.endsWith(".json")) return "json";
-      if (name.endsWith(".sh")) return "bash";
-      return "markdown";
-    };
-
-    const collected: Array<{
-      name: string;
-      path: string;
-      language: string;
-      content: string;
-      sizeBytes: number;
-      updatedAt: string;
-    }> = [];
-
-    const walk = async (dir: string) => {
-      const entries = await fs.promises.readdir(dir, { withFileTypes: true });
-      for (const entry of entries) {
-        if (entry.name.startsWith(".") || entry.name === "node_modules" || entry.name === "__pycache__") continue;
-        const full = path.join(dir, entry.name);
-        if (entry.isDirectory()) {
-          await walk(full);
-        } else if (entry.isFile()) {
-          const stat = await fs.promises.stat(full);
-          if (stat.size > 256 * 1024) continue;
-          const content = await fs.promises.readFile(full, "utf8");
-          const relPath = path.relative(workspaceDir, full).replace(/\\/g, "/");
-          collected.push({
-            name: entry.name,
-            path: relPath,
-            language: inferLang(entry.name),
-            content,
-            sizeBytes: stat.size,
-            updatedAt: stat.mtime.toISOString(),
-          });
-        }
-      }
-    };
-
-    await walk(workspaceDir);
-    res.json({ success: true, count: collected.length, files: collected });
-  } catch (err: any) {
-    res.status(500).json({ success: false, error: publicError(500) });
-  }
-});
-
-app.post("/api/files/delete", requireRole(["admin","engineer"]), async (req, res) => {
-  try {
-    const { path: relPath, missionId } = req.body || {};
-    if (!missionId || !db.canAccessMission(req.user, missionId)) return res.status(403).json({ success: false, error: "Forbidden" });
-    if (!relPath) {
-      return res.status(400).json({ success: false, error: "path required" });
-    }
-    const workspaceDir = path.resolve(process.cwd(), "workspace");
-    const safeRel = String(relPath).replace(/^[\\\/]+/, "");
-    const target = path.resolve(workspaceDir, safeRel);
-    const relativeTarget = path.relative(workspaceDir, target);
-    if (relativeTarget.startsWith("..") || path.isAbsolute(relativeTarget)) {
-      return res.status(403).json({ success: false, error: "Access denied" });
-    }
-    if (fs.existsSync(target)) {
-      await fs.promises.unlink(target);
-    }
-    streaming.emitToMission(missionId || "workspace", {
-      type: "file_deleted",
-      path: safeRel,
-      timestamp: new Date().toISOString(),
-    });
-    res.json({ success: true, deleted: safeRel });
-  } catch (err: any) {
-    res.status(500).json({ success: false, error: publicError(500) });
-  }
-});
-
-// Vite middleware setup
-async function startServer() {
-  await db.ready();
-  if (process.env.NODE_ENV !== "production") {
-    const vite = await createViteServer({
-      server: {
-        middlewareMode: true,
-        allowedHosts: true as const,
-        watch: {
-          ignored: ["**/workspace/**", "**/data/**"],
-        },
-      },
-      appType: "spa",
-    });
-    app.use(vite.middlewares);
-  } else {
-    const distPath = path.join(process.cwd(), "dist");
-    app.use(express.static(distPath));
-    app.get("*", (_req, res) => {
-      res.sendFile(path.join(distPath, "index.html"));
-    });
-  }
-
-  if (process.env.AUTONOMY_ENABLED === "true") void autonomy.start();
-  httpServer.listen(PORT, "0.0.0.0", () => {
-    console.log(`AgentStation fullstack server running on http://0.0.0.0:${PORT}`);
-  });
-}
-
-export { app };
-
-// Local development runs the HTTP/WebSocket server directly.
-// Vercel imports the Express app through api/index.ts as a serverless function.
-if (process.env.VERCEL !== "1") {
-  startServer();
-}
