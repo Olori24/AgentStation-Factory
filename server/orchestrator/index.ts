@@ -49,7 +49,7 @@ export class AgentOrchestrator {
         const planningPrompt = `You are Atlas, Lead AI Systems Architect for AgentStation.
 A user submitted this task: "${prompt}"
 
-Decompose this objective into 4 to 5 concrete subtasks. Each subtask must have an order, title, description, agentRole, toolName, and requiresApproval boolean. Available roles: architect, researcher, developer, qa, creative, video_producer, system. Available tools: web_search, web_fetch, file_write, file_read, file_patch, code_execute, test_runner, document_generate, artifact_bundle, enzonic_list_readonly_tools, enzonic_call_readonly_tool. For enzonic_call_readonly_tool, include the exact JSON payload in the subtask description after ENZONIC_READ_ONLY_CALL: {\"toolName\":\"exact_read_only_tool_name\",\"arguments\":{}}. Only use a tool name returned by Enzonic discovery; never request a write or destructive operation.
+Decompose this objective into 4 to 5 concrete subtasks. Each subtask must have an order, title, description, agentRole, toolName, and requiresApproval boolean. Available roles: architect, researcher, developer, qa, creative, video_producer, system. Available tools: web_search, web_fetch, file_write, file_read, file_patch, code_execute, test_runner, document_generate, artifact_bundle, enzonic_list_readonly_tools, enzonic_call_readonly_tool. For enzonic_call_readonly_tool, include a JSON payload in the subtask description after ENZONIC_READ_ONLY_CALL: {\"toolName\":\"exact_read_only_tool_name\",\"arguments\":{}}. Use an exact discovered toolName or a query that uniquely matches a read-only tool; never request a write or destructive operation.
 
 Return ONLY valid JSON: {"summary":"...","subtasks":[{"order":1,"title":"...","description":"...","agentRole":"developer","toolName":"file_write","requiresApproval":false}]}`;
         const routed = await agentRouterChat({
@@ -90,7 +90,7 @@ Available Agent Roles:
 - 'creative': Marketing copy, documentation report, value proposition
 - 'video_producer': Kinetic launch promo compilation
 
-Available Tools: 'web_search', 'web_fetch', 'file_write', 'file_read', 'file_patch', 'code_execute', 'test_runner', 'document_generate', 'artifact_bundle', 'enzonic_list_readonly_tools', 'enzonic_call_readonly_tool'. For an Enzonic call, place exact JSON after ENZONIC_READ_ONLY_CALL: {\"toolName\":\"exact_read_only_tool_name\",\"arguments\":{}} in the subtask description. Only use tool names returned by Enzonic discovery; never request a write or destructive operation.
+Available Tools: 'web_search', 'web_fetch', 'file_write', 'file_read', 'file_patch', 'code_execute', 'test_runner', 'document_generate', 'artifact_bundle', 'enzonic_list_readonly_tools', 'enzonic_call_readonly_tool'. For an Enzonic call, place JSON after ENZONIC_READ_ONLY_CALL: {\"toolName\":\"exact_read_only_tool_name\",\"arguments\":{}} in the subtask description. Use an exact discovered toolName or a query that uniquely matches a read-only tool; never request a write or destructive operation.
 
 Respond ONLY with valid raw JSON (no markdown formatting, no code fences):
 {
@@ -655,10 +655,13 @@ Respond ONLY with valid raw JSON (no markdown formatting, no code fences):
         if (markerIndex < 0) throw new Error('Enzonic call is missing its explicit read-only tool payload');
         const payloadText = subtask.description.slice(markerIndex + marker.length).trim();
         const payload = JSON.parse(payloadText);
-        if (typeof payload?.toolName !== 'string' || !payload.arguments || typeof payload.arguments !== 'object' || Array.isArray(payload.arguments)) {
-          throw new Error('Invalid Enzonic read-only tool payload');
+        if ((!payload?.toolName || typeof payload.toolName !== 'string') && (!payload?.query || typeof payload.query !== 'string')) {
+          throw new Error('Enzonic read-only payload requires a query or exact tool name');
         }
-        return { toolName: payload.toolName, arguments: payload.arguments };
+        if (payload.arguments !== undefined && (!payload.arguments || typeof payload.arguments !== 'object' || Array.isArray(payload.arguments))) {
+          throw new Error('Invalid Enzonic read-only tool arguments');
+        }
+        return { toolName: payload.toolName, query: payload.query, arguments: payload.arguments || {} };
       }
 
       case 'web_search':
