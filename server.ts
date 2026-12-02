@@ -1097,6 +1097,15 @@ app.post("/api/agents/run", requireRole(["admin","engineer"]), async (req, res) 
     if (existing && !db.canAccessMission(user, missionId)) {
       return res.status(403).json({ success: false, error: "Forbidden" });
     }
+    if (existing?.status === "completed" && existing.metadata?.generatedMission) {
+      return res.json({
+        success: true,
+        provider: "durable-gemini-google-search-grounding",
+        source: "durable_agent_task",
+        cached: true,
+        mission: existing.metadata.generatedMission,
+      });
+    }
     const now = new Date().toISOString();
     const missionRecord = db.upsertMission({
       id: missionId,
