@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   understandAndPlanObjective,
   isExplicitRealEstateObjective,
-  isGeneratedObjectiveScopeCompatible,
+  isGeneratedObjectiveScopeCompatible,\n  isMissionContinuationCommand,\n  resolveMissionPrompt,
 } from '../src/services/plannerEngine';
 import { synthesizeAutonomousMission } from '../src/services/autonomousEngine';
 
@@ -53,5 +53,36 @@ describe('mission integrity', () => {
 
   it('does not use Nigeria alone as a real-estate trigger', () => {
     assert.equal(isExplicitRealEstateObjective('Find five Nigerian healthcare providers'), false);
+  });
+});
+
+
+describe('mission continuation routing', () => {
+  const savedNsosMission = { id: 'mission-nsos-revenue', prompt: nsosObjective, status: 'idle', files: [], logs: [] };
+  it('recognises short execution commands as continuation controls', () => {
+    assert.equal(isMissionContinuationCommand('start execution'), true);
+    assert.equal(isMissionContinuationCommand('continue'), true);
+    assert.equal(isMissionContinuationCommand('resume mission'), true);
+    assert.equal(isMissionContinuationCommand('build a new CRM app'), false);
+  });
+  it('binds a generic start command to the saved NSOS revenue mission', () => {
+    const result = resolveMissionPrompt('start execution', { id: 'mission-generic', prompt: 'start execution', files: [{ name: 'unrelated.py' }] }, [savedNsosMission]);
+    assert.equal(result.resumed, true);
+    assert.equal(result.prompt, nsosObjective);
+    assert.equal(result.mission?.id, 'mission-nsos-revenue');
+  });
+  it('does not inherit unrelated generic task files', () => {
+    const result = resolveMissionPrompt('start execution', { id: 'mission-generic', prompt: 'start execution', files: [{ name: 'unrelated.py' }] }, [savedNsosMission]);
+    assert.deepEqual(result.mission?.files, []);
+  });
+  it('refuses short execution commands without a saved business objective', () => {
+    const result = resolveMissionPrompt('start execution', { id: 'generic', prompt: 'start execution' }, []);
+    assert.equal(result.requiresSavedMission, true);
+    assert.equal(result.resumed, false);
+  });
+  it('does not hijack a new explicit objective', () => {
+    const result = resolveMissionPrompt('Build a new school admissions platform', savedNsosMission, [savedNsosMission]);
+    assert.equal(result.resumed, false);
+    assert.equal(result.prompt, 'Build a new school admissions platform');
   });
 });
