@@ -43,6 +43,14 @@ describe('mission integrity', () => {
     assert.match(mission.logs[0].message, /No market research.*was performed/);
   });
 
+  it('does not treat a warning about the previous real-estate scope as a new request', () => {
+    const correction = 'The previous assignment was incorrectly redirected into Lagos real estate developer research. Do not substitute another industry.';
+    assert.equal(isExplicitRealEstateObjective(correction), false);
+    const plan = understandAndPlanObjective(correction + ' Re-execute NSOS Technology revenue operations.');
+    assert.equal(plan.deliverableType, 'business_operations');
+    assert.match(plan.objective.desiredOutcome, /NSOS Technology revenue operations/i);
+  });
+
   it('does not use Nigeria alone as a real-estate trigger', () => {
     assert.equal(isExplicitRealEstateObjective('Find five Nigerian healthcare providers'), false);
   });
