@@ -307,7 +307,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
         query: { type: 'string', description: 'Short intent such as list projects or inspect deployments; used only to select among read-only tool names' },
         arguments: { type: 'object', description: 'Arguments matching the returned input schema' },
       },
-      required: ['query'],
+      // Either toolName or query is required; the Enzonic adapter enforces this.
     },
   },
 ];
