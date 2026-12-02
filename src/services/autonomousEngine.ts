@@ -1,6 +1,6 @@
 import { SquadMission, WorkspaceFile, TestExecutionResult, VideoProject, AgentLogEntry } from '../types';
 import { buildSoftwareSystem } from './softwareFactory';
-import { understandAndPlanObjective } from './plannerEngine';
+import { understandAndPlanObjective, isExplicitRealEstateObjective, isGeneratedObjectiveScopeCompatible } from './plannerEngine';
 
 /**
  * Autonomous Client-Side Engine for AgentStation
@@ -39,6 +39,10 @@ export async function executeAutonomousPipeline(
         const data = await res.json();
         const generated = data.mission || (data.files ? data : null);
         if (data.success && generated) {
+          if (!isGeneratedObjectiveScopeCompatible(prompt, generated)) {
+            console.error('[MissionIntegrity] Rejected generated plan because it changed the requested industry or objective scope.');
+            return synthesizeAutonomousMission(missionId, prompt, existingFiles);
+          }
           return buildMissionFromGenerated(missionId, prompt, generated);
         }
       }
@@ -67,13 +71,20 @@ function buildMissionFromGenerated(
     details: l.details,
   }));
 
+  const hasExecutionEvidence = Boolean(
+    generated.execution &&
+    typeof generated.execution.exitCode === 'number' &&
+    typeof generated.execution.testsPassed === 'number'
+  );
   const completeLog: AgentLogEntry = {
     id: `complete-${Date.now()}`,
     timestamp,
     role: 'system',
     agentName: 'AgentStation Core',
-    type: 'complete',
-    message: `Mission completed successfully! Code artifacts, PyTest sandbox tests, and 1080p promo video compiled.`,
+    type: 'status',
+    message: hasExecutionEvidence
+      ? 'Generated artifacts returned with execution telemetry. Business evidence still requires separate review.'
+      : 'Generated artifacts returned. No execution evidence was supplied; this mission is not marked as verified.',
   };
 
   return {
@@ -81,18 +92,26 @@ function buildMissionFromGenerated(
     prompt,
     createdAt: 'Just now',
     status: 'completed',
-    currentStage: 'Mission Completed & Verified',
-    progressPercent: 100,
+    currentStage: hasExecutionEvidence ? 'Artifacts generated — execution telemetry supplied; evidence review pending' : 'Artifacts generated — execution not verified',
+    progressPercent: hasExecutionEvidence ? 75 : 60,
     files: generated.files || [],
     execution: generated.execution || {
-      command: 'pytest -v tests/',
-      stdout: '============================= test session starts ==============================\ncollected 4 items\n\ntests/test_suite.py::test_initialization PASSED                           [ 25%]\ntests/test_suite.py::test_core_logic PASSED                               [ 50%]\ntests/test_suite.py::test_edge_cases PASSED                               [ 75%]\ntests/test_suite.py::test_performance_and_security PASSED                 [100%]\n\n============================== 4 passed in 0.08s ===============================',
-      exitCode: 0,
-      testsPassed: 4,
+      command: 'Not run',
+      stdout: 'No execution result was supplied by the backend. Do not interpret generated files as tested or verified.',
+      exitCode: -1,
+      testsPassed: 0,
       testsFailed: 0,
-      durationMs: 80,
+      durationMs: 0,
     },
-    video: generated.video || getDefaultVideo(prompt),
+    video: generated.video || {
+      title: 'No video artifact supplied',
+      hook: '',
+      subtitle: '',
+      scenes: [],
+      totalDurationSec: 0,
+      audioScript: '',
+      soundtrackMood: 'ambient-clean',
+    },
     logs: [completeLog, ...newLogs],
     gitBranch: 'main',
     gitCommitMessage: generated.gitCommitMessage || `feat: implement ${prompt.slice(0, 32)}`,
@@ -112,7 +131,60 @@ export function synthesizeAutonomousMission(
   const timestamp = new Date().toLocaleTimeString();
   const lower = prompt.toLowerCase();
 
-  const isRealEstate = !existingFiles?.length && /real estate|nigeria|property market/i.test(lower);
+  const isRealEstate = !existingFiles?.length && isExplicitRealEstateObjective(prompt);
+  const isBusinessOperations =
+    !existingFiles?.length &&
+    !isRealEstate &&
+    /\\b(revenue|sales|prospect|lead generation|customer acquisition|business development|paying customer|outreach|sales pipeline|commercial growth)\\b/i.test(lower) &&
+    !/\\b(build|create|develop)\\b.{0,30}\\b(app|software|platform|api|system)\\b/i.test(lower);
+
+  if (isBusinessOperations) {
+    const plan = understandAndPlanObjective(prompt);
+    const planLog: AgentLogEntry = {
+      id: `plan-only-${Date.now()}`,
+      timestamp,
+      role: 'architect',
+      agentName: 'Atlas (Lead Architect)',
+      type: 'status',
+      message: 'Prepared an objective-preserving business task plan. No market research, prospect verification, outreach or sandbox execution was performed by the offline fallback.',
+      details: 'Subtasks remain pending. Connect an execution-capable research provider to perform the work.',
+    };
+    return {
+      id: missionId,
+      prompt,
+      createdAt: 'Just now',
+      status: 'completed',
+      currentStage: 'Plan ready — business execution not performed',
+      progressPercent: 20,
+      files: [],
+      execution: {
+        command: 'Not run',
+        stdout: 'No code or tests were executed. This offline fallback only prepared a plan.',
+        exitCode: -1,
+        testsPassed: 0,
+        testsFailed: 0,
+        durationMs: 0,
+      },
+      video: {
+        title: 'No video requested or generated',
+        hook: '',
+        subtitle: '',
+        scenes: [],
+        totalDurationSec: 0,
+        audioScript: '',
+        soundtrackMood: 'ambient-clean',
+      },
+      logs: [planLog],
+      gitBranch: '',
+      gitCommitMessage: 'No repository changes made — planning only',
+      objectiveBreakdown: plan.objective,
+      subtasks: plan.subtasks,
+      spreadsheet: plan.spreadsheet,
+      document: plan.document,
+      campaign: plan.campaign,
+    };
+  }
+
   const isVideo = !existingFiles?.length && /video campaign|kinetic video|storyboard video/i.test(lower);
   const isCrypto = !existingFiles?.length && /crypto arbitrage|hft crypto|order book trading/i.test(lower);
   const isKanban = !existingFiles?.length && /kanban board|task manager board/i.test(lower);
