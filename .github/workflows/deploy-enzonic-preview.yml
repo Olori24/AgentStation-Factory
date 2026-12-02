@@ -2,6 +2,9 @@ name: Enzonic Preview Deploy
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - fix/mission-integrity-gate
 
 permissions:
   contents: read
