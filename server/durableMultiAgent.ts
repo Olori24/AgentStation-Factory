@@ -161,38 +161,47 @@ export async function processDurableAgents(maxWorkers = MAX_WORKERS) {
   if (!db) return { durable: false, claimed: 0, completed: 0, failed: 0 };
 
   const limit = Math.max(1, Math.min(8, Number(maxWorkers || 4)));
-  await db.query(
-    "UPDATE agent_tasks SET status='queued',started_at=NULL,error=COALESCE(error,'Recovered after worker timeout') WHERE status='running' AND started_at IS NOT NULL AND started_at < now() - ($1 || ' seconds')::interval",
+  const recovered = await db.query(
+    "UPDATE agent_tasks SET status=CASE WHEN attempt >= max_attempts THEN 'failed' ELSE 'queued' END,started_at=NULL,lease_id=NULL,lease_expires_at=NULL,error=COALESCE(error,'Recovered after worker lease expiry'),finished_at=CASE WHEN attempt >= max_attempts THEN now() ELSE NULL END WHERE status='running' AND ((lease_expires_at IS NOT NULL AND lease_expires_at < now()) OR (lease_expires_at IS NULL AND started_at IS NOT NULL AND started_at < now() - ($1 || ' seconds')::interval)) RETURNING objective_run_id,status",
     [Math.ceil(STALE_MS / 1000)],
   );
+  for (const row of recovered) {
+    if (row.status === "failed" && row.objective_run_id) await refreshObjectiveRun(db, String(row.objective_run_id));
+  }
 
-  const claimed: AgentTask[] = [];
+  const claimed: Array<{ task: AgentTask; leaseId: string; attempt: number; maxAttempts: number }> = [];
   for (let i = 0; i < limit; i++) {
+    const leaseId = crypto.randomUUID();
     const rows = await db.query(
-      "UPDATE agent_tasks t SET status='running',started_at=now(),error=NULL WHERE t.id=(SELECT c.id FROM agent_tasks c JOIN agent_registry r ON r.id=c.agent_id WHERE c.status='queued' AND r.enabled=true AND NOT EXISTS (SELECT 1 FROM agent_tasks a WHERE a.agent_id=c.agent_id AND a.status='running' GROUP BY a.agent_id HAVING COUNT(*)>=r.max_concurrency) ORDER BY c.created_at LIMIT 1) RETURNING t.*",
+      "WITH candidate AS (SELECT c.id FROM agent_tasks c JOIN agent_registry r ON r.id=c.agent_id WHERE c.status='queued' AND r.enabled=true AND (SELECT COUNT(*) FROM agent_tasks a WHERE a.agent_id=c.agent_id AND a.status='running') < r.max_concurrency ORDER BY c.created_at LIMIT 1 FOR UPDATE OF c SKIP LOCKED) UPDATE agent_tasks t SET status='running',started_at=now(),attempt=t.attempt+1,lease_id=$1,lease_expires_at=now()+($2 || ' seconds')::interval,error=NULL FROM candidate WHERE t.id=candidate.id RETURNING t.*",
+      [leaseId, Math.ceil((TIMEOUT_MS + 15000) / 1000)],
     );
     if (!rows.length) break;
-    claimed.push(taskFromRow(rows[0]));
+    claimed.push({ task: taskFromRow(rows[0]), leaseId, attempt: Number(rows[0].attempt || 1), maxAttempts: Number(rows[0].max_attempts || 3) });
   }
 
   let completed = 0;
   let failed = 0;
-  await Promise.all(claimed.map(async task => {
+  await Promise.all(claimed.map(async ({ task, leaseId, attempt, maxAttempts }) => {
     const rows = await db.query("SELECT * FROM agent_registry WHERE id=$1 AND enabled=true", [task.agentId]);
     if (!rows.length) {
       failed++;
-      await db.query("UPDATE agent_tasks SET status='failed',error='Agent definition unavailable',finished_at=now() WHERE id=$1 AND status='running'", [task.id]);
+      await db.query("UPDATE agent_tasks SET status='failed',error='Agent definition unavailable',lease_id=NULL,lease_expires_at=NULL,finished_at=now() WHERE id=$1 AND lease_id=$2 AND status='running'", [task.id, leaseId]);
       return;
     }
     const out = await execute(rows[0], task);
-    if (out.status === "completed") completed++; else failed++;
+    if (out.status === "completed") completed++;
+    else if (attempt >= maxAttempts) failed++;
+    const nextStatus = out.status === "completed" ? "completed" : attempt >= maxAttempts ? "failed" : "queued";
     await db.query(
-      "UPDATE agent_tasks SET status=$1,result=$2::jsonb,error=$3,finished_at=now() WHERE id=$4 AND status='running'",
-      [out.status, out.result ? JSON.stringify(out.result) : null, out.error || null, task.id],
+      "UPDATE agent_tasks SET status=$1,result=$2::jsonb,error=$3,started_at=CASE WHEN $1='queued' THEN NULL ELSE started_at END,lease_id=NULL,lease_expires_at=NULL,finished_at=CASE WHEN $1 IN ('completed','failed') THEN now() ELSE NULL END WHERE id=$4 AND status='running' AND lease_id=$5",
+      [nextStatus, out.result ? JSON.stringify(out.result) : null, out.error || null, task.id, leaseId],
     );
-    const runRows = await db.query("SELECT objective_run_id FROM agent_tasks WHERE id=$1", [task.id]);
-    const objectiveRunId = runRows[0]?.objective_run_id;
-    if (objectiveRunId) await refreshObjectiveRun(db, String(objectiveRunId));
+    if (nextStatus === "completed" || nextStatus === "failed") {
+      const runRows = await db.query("SELECT objective_run_id FROM agent_tasks WHERE id=$1", [task.id]);
+      const objectiveRunId = runRows[0]?.objective_run_id;
+      if (objectiveRunId) await refreshObjectiveRun(db, String(objectiveRunId));
+    }
   }));
 
   return { durable: true, claimed: claimed.length, completed, failed };
