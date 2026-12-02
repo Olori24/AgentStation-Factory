@@ -2254,6 +2254,9 @@ app.get("/api/autonomy/heartbeat", async (req, res) => {
   if (!configuredSecret || suppliedSecret !== configuredSecret) {
     return res.status(401).json({ success: false, error: "Unauthorized heartbeat" });
   }
+  if (process.env.AUTONOMY_ENABLED !== "true") {
+    return res.status(503).json({ success: false, error: "Autonomy is disabled" });
+  }
   try {
     const status = await autonomy.tickOnce();
     res.json({ success: true, status, timestamp: new Date().toISOString() });
@@ -2819,7 +2822,7 @@ async function startServer() {
     });
   }
 
-  if (process.env.AUTONOMY_ENABLED !== "false") autonomy.start();
+  if (process.env.AUTONOMY_ENABLED === "true") void autonomy.start();
   httpServer.listen(PORT, "0.0.0.0", () => {
     console.log(`AgentStation fullstack server running on http://0.0.0.0:${PORT}`);
   });
