@@ -44,7 +44,13 @@ function sanitizeSchema(value: any): any {
   ]);
   const output: Record<string, any> = {};
   for (const [key, item] of Object.entries(value)) {
-    if (allowed.has(key)) output[key] = sanitizeSchema(item);
+    if (key === "properties" && item && typeof item === "object" && !Array.isArray(item)) {
+      output.properties = Object.fromEntries(
+        Object.entries(item).map(([propertyName, schema]) => [propertyName, sanitizeSchema(schema)]),
+      );
+    } else if (allowed.has(key)) {
+      output[key] = sanitizeSchema(item);
+    }
   }
   return output;
 }
