@@ -52,10 +52,16 @@ export async function executeAutonomousPipeline(
         if (res.status === 202 && data?.durable === true && typeof data.taskId === "string") {
           const deadline = Date.now() + 20 * 60 * 1000;
           while (Date.now() < deadline) {
-            const taskResponse = await fetch(`/api/agents/tasks?missionId=${encodeURIComponent(missionId)}`, {
-              cache: "no-store",
-              credentials: "same-origin",
-            });
+            let taskResponse: Response;
+            try {
+              taskResponse = await fetch(`/api/agents/tasks?missionId=${encodeURIComponent(missionId)}`, {
+                cache: "no-store",
+                credentials: "same-origin",
+              });
+            } catch {
+              await new Promise((resolve) => setTimeout(resolve, 2000));
+              continue;
+            }
             const taskData = await taskResponse.json().catch(() => ({}));
             if (!taskResponse.ok) throw new DurableMissionExecutionError(taskData?.error || "Could not read durable mission status.");
             const task = Array.isArray(taskData.tasks)
