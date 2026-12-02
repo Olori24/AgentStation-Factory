@@ -2,6 +2,9 @@ import crypto from "crypto";
 import { workforceChat } from "./workforceProvider";
 import type { AgentTask } from "./multiAgent";
 import { instantiateObjectiveTemplate } from "./objectiveTemplates";
+import { GoogleGenAI } from "@google/genai";
+import { generateBusinessResearchMission } from "./businessResearch";
+import { db as appDb } from "./db";
 
 type Sql = { query: <T = any>(text: string, params?: any[]) => Promise<T[]> };
 let sql: Sql | null = null;
@@ -83,6 +86,26 @@ export async function enqueueDurableAgents(input: {
     if (!String(task.objective || "").trim()) throw new Error("Objective required for " + task.agentId);
   }
 
+  if (input.missionId && tasks.length === 1) {
+    const spec = tasks[0];
+    const existingRows = await db.query(
+      "SELECT * FROM agent_tasks WHERE mission_id=$1 AND agent_id=$2 AND objective=$3 AND status IN ('queued','running','completed') ORDER BY created_at DESC LIMIT 1",
+      [input.missionId, spec.agentId, String(spec.objective).trim()],
+    );
+    if (existingRows.length) {
+      const existing = existingRows[0];
+      return {
+        objectiveRunId: String(existing.objective_run_id),
+        count: 1,
+        queued: existing.status === "queued" ? 1 : 0,
+        completed: existing.status === "completed" ? 1 : 0,
+        failed: 0,
+        tasks: [taskFromRow(existing)],
+        objective: { templateId: "custom-dispatch", name: "Custom Agent Dispatch", outcome: "Resume the existing durable task for this mission." },
+      };
+    }
+  }
+
   const objectiveRunId = "objective-run-" + Date.now() + "-" + crypto.randomBytes(4).toString("hex");
   const outcome = expanded?.outcome || "Execute the supplied agent task set and record evidence.";
   await db.query(
@@ -122,8 +145,24 @@ export async function enqueueDurableAgents(input: {
   };
 }
 
+function isBusinessResearchObjective(objective: string) {
+  return /\\b(revenue operations|business development|customer acquisition|lead generation|prospecting|sales pipeline|paying customers|prospect research|outreach campaign)\\b/i.test(objective) &&
+    !/\\b(build|create|develop)\\b.{0,40}\\b(app|software|platform|api|system|dashboard)\\b/i.test(objective);
+}
+
 async function execute(agent: any, task: AgentTask) {
   try {
+    if (agent.id === "researcher" && isBusinessResearchObjective(task.objective)) {
+      const apiKey = process.env.GEMINI_API_KEY?.trim();
+      if (!apiKey) throw new Error("GEMINI_API_KEY is required for grounded business research");
+      const ai = new GoogleGenAI({ apiKey });
+      const mission = await Promise.race([
+        generateBusinessResearchMission(ai, task.objective),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error("Grounded business research timeout")), TIMEOUT_MS)),
+      ]);
+      return { status: "completed" as const, result: mission };
+    }
+
     const result = await Promise.race([
       workforceChat({ model: agent.model || undefined, system: agent.system_prompt, user: task.objective }),
       new Promise<never>((_, reject) => setTimeout(() => reject(new Error("Multi-agent execution timeout")), TIMEOUT_MS)),
@@ -134,6 +173,30 @@ async function execute(agent: any, task: AgentTask) {
     };
   } catch (error) {
     return { status: "failed" as const, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+async function persistBusinessMission(task: AgentTask, status: "completed" | "failed", result?: any, error?: string) {
+  if (!task.missionId || task.agentId !== "researcher" || !isBusinessResearchObjective(task.objective)) return;
+  const existing = appDb.getMissionById(task.missionId);
+  if (!existing) return;
+  const metadata = {
+    ...(existing.metadata || {}),
+    durableTaskId: task.id,
+    durableTaskStatus: status,
+    ...(status === "completed" ? { generatedMission: result, durableTaskError: null } : { durableTaskError: error || "Business research failed" }),
+  };
+  appDb.upsertMission({
+    ...existing,
+    status,
+    currentStage: status === "completed" ? "Grounded business research completed" : "Grounded business research failed",
+    progressPercent: status === "completed" ? 90 : 0,
+    metadata,
+  });
+  try {
+    await appDb.flush();
+  } catch (persistError) {
+    console.error("[DURABLE-MULTI-AGENT] mission snapshot persistence failed; task result remains in durable task table:", persistError);
   }
 }
 
@@ -201,6 +264,9 @@ export async function processDurableAgents(maxWorkers = MAX_WORKERS) {
       const runRows = await db.query("SELECT objective_run_id FROM agent_tasks WHERE id=$1", [task.id]);
       const objectiveRunId = runRows[0]?.objective_run_id;
       if (objectiveRunId) await refreshObjectiveRun(db, String(objectiveRunId));
+      if (task.agentId === "researcher" && isBusinessResearchObjective(task.objective)) {
+        await persistBusinessMission(task, nextStatus, out.result, out.error);
+      }
     }
   }));
 
