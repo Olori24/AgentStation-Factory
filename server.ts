@@ -1129,9 +1129,14 @@ app.post("/api/agents/run", requireRole(["admin","engineer"]), async (req, res) 
       });
       if (!durable) throw new Error("Durable PostgreSQL task queue is unavailable");
       const task = durable.tasks[0];
+      const latestMissionRecord = db.getMissionById(missionId) || missionRecord;
       db.upsertMission({
-        ...missionRecord,
-        metadata: { ...(missionRecord.metadata || {}), durableTaskId: task.id, durableTaskStatus: task.status },
+        ...latestMissionRecord,
+        metadata: {
+          ...(latestMissionRecord.metadata || {}),
+          durableTaskId: task.id,
+          durableTaskStatus: latestMissionRecord.metadata?.durableTaskStatus || task.status,
+        },
       });
       await db.flush();
       return res.status(202).json({
