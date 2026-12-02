@@ -1080,24 +1080,16 @@ app.post("/api/agents/run", requireRole(["admin","engineer"]), async (req, res) 
   const isBusinessOperationsTask =
     /\b(revenue operations|business development|customer acquisition|lead generation|prospecting|sales pipeline|paying customers|prospect research|outreach campaign)\b/i.test(prompt) &&
     !/\b(build|create|develop)\b.{0,40}\b(app|software|platform|api|system|dashboard)\b/i.test(prompt);
-  if (isBusinessOperationsTask && process.env.WORKFORCE_WORKER_ENABLED === "true") {
+  if (process.env.WORKFORCE_WORKER_ENABLED === "true") {
     const user = (req as any).user;
     const missionId = typeof requestedMissionId === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(requestedMissionId)
       ? requestedMissionId
       : `mission-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`;
-    if (!process.env.GEMINI_API_KEY?.trim()) {
-      return res.status(503).json({
-        success: false,
-        code: "BUSINESS_RESEARCH_PROVIDER_NOT_CONFIGURED",
-        error: "Grounded business research requires GEMINI_API_KEY in the persistent runtime.",
-      });
-    }
-
     const existing = db.getMissionById(missionId);
     if (existing && !db.canAccessMission(user, missionId)) {
       return res.status(403).json({ success: false, error: "Forbidden" });
     }
-    if (existing?.status === "completed" && existing.metadata?.generatedMission) {
+    if (isBusinessOperationsTask && existing?.status === "completed" && existing.metadata?.generatedMission) {
       return res.json({
         success: true,
         provider: "durable-gemini-google-search-grounding",
@@ -1106,61 +1098,85 @@ app.post("/api/agents/run", requireRole(["admin","engineer"]), async (req, res) 
         mission: existing.metadata.generatedMission,
       });
     }
+    if (isBusinessOperationsTask && !process.env.GEMINI_API_KEY?.trim()) {
+      return res.status(503).json({
+        success: false,
+        code: "BUSINESS_RESEARCH_PROVIDER_NOT_CONFIGURED",
+        error: "Grounded business research requires GEMINI_API_KEY in the persistent runtime.",
+      });
+    }
+
+    // General missions use a role-based workforce. Business research retains its
+    // Google Search-grounded researcher path; no other mission is routed through it.
+    const workforceTasks = isBusinessOperationsTask
+      ? [{ agentId: "researcher", objective: prompt }]
+      : [
+          { agentId: "researcher", objective: `Research and evidence for this mission. Separate sourced facts from assumptions. Objective: ${prompt}` },
+          { agentId: "architect", objective: `Decompose this mission into an actionable architecture and execution plan. Objective: ${prompt}` },
+          { agentId: "engineer", objective: `Produce the concrete implementation approach or deliverable for this mission. Do not claim code was executed. Objective: ${prompt}` },
+          { agentId: "qa", objective: `Independently review the proposed work, identify risks, acceptance criteria and tests. Do not claim tests ran. Objective: ${prompt}` },
+          { agentId: "documenter", objective: `Prepare a concise handoff report with decisions, deliverables, unresolved items and next actions. Objective: ${prompt}` },
+        ];
+
     const now = new Date().toISOString();
     const missionRecord = db.upsertMission({
       id: missionId,
       userId: existing?.userId || user.id,
       organizationId: existing?.organizationId || user.organizationId,
-      title: "Business Research",
+      title: isBusinessOperationsTask ? "Business Research" : "AI Workforce Mission",
       prompt,
       status: "running",
-      currentStage: "Queued for durable grounded research",
-      progressPercent: 15,
-      files: [],
-      logs: [],
+      currentStage: "Queued for persistent AI workforce execution",
+      progressPercent: 10,
+      files: existing?.files || [],
+      logs: existing?.logs || [],
       createdAt: existing?.createdAt || now,
-      metadata: { ...(existing?.metadata || {}), generatedMission: null, durableTaskStatus: "queued" },
+      metadata: {
+        ...(existing?.metadata || {}),
+        durableTaskStatus: "queued",
+        durableExecutionMode: isBusinessOperationsTask ? "grounded_business_research" : "multi_role_workforce",
+      },
     });
     try {
       await db.flush();
-      const durable = await enqueueDurableAgents({
-        missionId,
-        tasks: [{ agentId: "researcher", objective: prompt }],
-      });
+      const durable = await enqueueDurableAgents({ missionId, tasks: workforceTasks });
       if (!durable) throw new Error("Durable PostgreSQL task queue is unavailable");
-      const task = durable.tasks[0];
+      const taskIds = durable.tasks.map((task) => task.id);
       const latestMissionRecord = db.getMissionById(missionId) || missionRecord;
       db.upsertMission({
         ...latestMissionRecord,
         metadata: {
           ...(latestMissionRecord.metadata || {}),
-          durableTaskId: task.id,
-          durableTaskStatus: latestMissionRecord.metadata?.durableTaskStatus || task.status,
+          durableTaskIds: taskIds,
+          durableTaskId: taskIds[0],
+          durableTaskStatus: durable.tasks.every((task) => task.status === "completed") ? "completed" : "queued",
         },
       });
       await db.flush();
       return res.status(202).json({
         success: true,
         durable: true,
-        queued: task.status !== "completed",
+        queued: durable.tasks.some((task) => task.status !== "completed"),
         missionId,
-        taskId: task.id,
-        status: task.status,
+        taskId: taskIds[0],
+        taskIds,
+        status: durable.tasks.every((task) => task.status === "completed") ? "completed" : "queued",
+        workforce: isBusinessOperationsTask ? ["researcher"] : ["researcher", "architect", "engineer", "qa", "documenter"],
       });
     } catch (error) {
       db.upsertMission({
         ...missionRecord,
         status: "failed",
-        currentStage: "Durable research queue unavailable",
+        currentStage: "Durable workforce queue unavailable",
         progressPercent: 0,
-        metadata: { ...(missionRecord.metadata || {}), durableTaskStatus: "failed", durableTaskError: "Unable to queue grounded research" },
+        metadata: { ...(missionRecord.metadata || {}), durableTaskStatus: "failed", durableTaskError: "Unable to queue workforce tasks" },
       });
       await db.flush().catch(() => {});
-      console.error("[BUSINESS_RESEARCH] durable enqueue failed:", error instanceof Error ? error.message : String(error));
+      console.error("[WORKFORCE] durable enqueue failed:", error instanceof Error ? error.message : String(error));
       return res.status(503).json({
         success: false,
         code: "DURABLE_WORKFORCE_UNAVAILABLE",
-        error: "The durable workforce could not accept this mission. No research was marked complete.",
+        error: "The persistent workforce could not accept this mission. No work was marked complete.",
       });
     }
   }
@@ -2469,7 +2485,14 @@ app.get("/api/agents", requireRole(["admin","engineer","reviewer"]), async (_req
 
 app.get("/api/agents/tasks", requireRole(["admin","engineer","reviewer"]), async (req, res) => {
   const missionId = typeof req.query.missionId === "string" ? req.query.missionId : undefined;
+  if (missionId) {
+    const mission = db.getMissionById(missionId);
+    if (mission && !db.canAccessMission(req.user, missionId)) {
+      return res.status(404).json({ success: false, error: "Mission not found" });
+    }
+  }
   const durable = await listDurableTasks(missionId);
+  res.setHeader("Cache-Control", "no-store");
   res.json({ success: true, tasks: durable || await listTasks(missionId) });
 });
 
