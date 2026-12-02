@@ -115,7 +115,9 @@ QUALITY RULES:
     if (url && groundedUrls.has(url)) items.push({ title: String(source.title || "Source"), url });
     return items;
   }, []);
-  const sources = [...new Map([...citedSources, ...sourceRows].map((source) => [source.url, source])).values()];
+  const sources: GroundedSource[] = Array.from(
+    new Map<string, GroundedSource>([...citedSources, ...sourceRows].map((source): [string, GroundedSource] => [source.url, source])).values(),
+  );
 
   const segments = Array.isArray(data.customerSegments) ? data.customerSegments : [];
   const opportunities = Array.isArray(data.revenueOpportunities) ? data.revenueOpportunities : [];
