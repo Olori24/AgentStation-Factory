@@ -35,6 +35,19 @@ export function isEnzonicReadOnlyToolName(name: string): boolean {
   return readVerb.test(normalized);
 }
 
+/**
+ * Names are only a secondary guard. Require an explicit MCP read-only annotation
+ * and rely on Enzonic's server-side token scopes as the actual authorization boundary.
+ */
+function isEnzonicReadOnlyTool(tool: any): boolean {
+  return Boolean(
+    tool &&
+    isEnzonicReadOnlyToolName(tool.name) &&
+    tool.annotations?.readOnlyHint === true &&
+    tool.annotations?.destructiveHint !== true
+  );
+}
+
 function sanitizeSchema(value: any): any {
   if (Array.isArray(value)) return value.map(sanitizeSchema);
   if (!value || typeof value !== "object") return value;
@@ -152,7 +165,7 @@ export async function enzonicListReadOnlyTools(): Promise<{
   configured: boolean;
   endpoint: string;
   accessMode: "read-only-filter";
-  tools: Array<{ name: string; inputSchema: any }>;
+  tools: Array<{ name: string; description?: string; annotations?: any; inputSchema: any }>;
 }> {
   getToken();
   const sessionId = await initializeSession();
@@ -162,10 +175,12 @@ export async function enzonicListReadOnlyTools(): Promise<{
     endpoint: ENZONIC_MCP_ENDPOINT,
     accessMode: "read-only-filter",
     tools: tools
-      .filter((tool) => tool && isEnzonicReadOnlyToolName(tool.name))
+      .filter(isEnzonicReadOnlyTool)
       .slice(0, 100)
       .map((tool) => ({
         name: tool.name,
+        description: typeof tool.description === "string" ? tool.description.slice(0, 2000) : undefined,
+        annotations: { readOnlyHint: true, destructiveHint: tool.annotations?.destructiveHint === true, openWorldHint: tool.annotations?.openWorldHint === true },
         inputSchema: sanitizeSchema(tool.inputSchema || { type: "object", properties: {} }),
       })),
   };
@@ -185,7 +200,7 @@ export async function enzonicCallReadOnlyTool(
 
   const sessionId = await initializeSession();
   const tools = await listRawTools(sessionId);
-  const safeTools = tools.filter((tool) => tool && isEnzonicReadOnlyToolName(tool.name));
+  const safeTools = tools.filter(isEnzonicReadOnlyTool);
   let selected = toolName
     ? safeTools.find((tool) => tool.name === toolName)
     : undefined;
