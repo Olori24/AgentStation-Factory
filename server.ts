@@ -26,7 +26,7 @@ import { listObjectiveTemplates, getObjectiveTemplate, instantiateObjectiveTempl
 import { listSkills, getSkill, resolveSkills } from "./server/skillRegistry";
 import { runMiroFishSimulation } from "./server/simulationProvider";
 import { generateBusinessResearchMission } from "./server/businessResearch";
-import { startWorkforceRuntime } from "./server/workforceRuntime";
+import { startWorkforceRuntime, getWorkforceRuntimeStatus } from "./server/workforceRuntime";
 
 dotenv.config();
 
@@ -1080,6 +1080,14 @@ app.post("/api/agents/run", requireRole(["admin","engineer"]), async (req, res) 
   const isBusinessOperationsTask =
     /\b(revenue operations|business development|customer acquisition|lead generation|prospecting|sales pipeline|paying customers|prospect research|outreach campaign)\b/i.test(prompt) &&
     !/\b(build|create|develop)\b.{0,40}\b(app|software|platform|api|system|dashboard)\b/i.test(prompt);
+  if (process.env.WORKFORCE_WORKER_ENABLED === "true" && process.env.VERCEL === "1") {
+    return res.status(503).json({
+      success: false,
+      code: "PERSISTENT_RUNTIME_REQUIRED",
+      error: "This mission endpoint is running on a serverless instance. Submit missions through the persistent Enzonic runtime.",
+    });
+  }
+
   if (process.env.WORKFORCE_WORKER_ENABLED === "true") {
     const user = (req as any).user;
     const missionId = typeof requestedMissionId === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(requestedMissionId)
@@ -2476,6 +2484,21 @@ app.post("/api/objectives/instantiate", requireRole(["admin","engineer","reviewe
   } catch (err: any) {
     res.status(400).json({ success: false, error: publicError(400) });
   }
+});
+
+app.get("/api/workforce/health", requireRole(["admin","engineer","reviewer"]), async (_req, res) => {
+  const runtime = getWorkforceRuntimeStatus();
+  const database = await autonomy.status();
+  const healthy = Boolean(runtime && database.durableStore);
+  res.setHeader("Cache-Control", "no-store");
+  res.status(healthy ? 200 : 503).json({
+    success: healthy,
+    runtime: runtime ? "active" : "inactive",
+    mode: runtime?.mode || "not-started",
+    durableStore: database.durableStore,
+    autonomyEnabled: process.env.AUTONOMY_ENABLED === "true",
+    checkedAt: new Date().toISOString(),
+  });
 });
 
 app.get("/api/agents", requireRole(["admin","engineer","reviewer"]), async (_req, res) => {
