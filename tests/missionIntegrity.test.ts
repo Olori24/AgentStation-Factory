@@ -1,0 +1,48 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  understandAndPlanObjective,
+  isExplicitRealEstateObjective,
+  isGeneratedObjectiveScopeCompatible,
+} from '../src/services/plannerEngine';
+import { synthesizeAutonomousMission } from '../src/services/autonomousEngine';
+
+const nsosObjective = \`Re-execute the NSOS Technology Revenue Operations assignment. Research NSOS Technology and its actual products, identify five relevant customer segments, rank three revenue opportunities, create a seven-day plan, identify five genuine prospects, draft personalised outreach messages and create a lead tracker. Do not invent research or contacts. Do not send messages or change production systems.\`;
+
+describe('mission integrity', () => {
+  it('does not classify a Nigerian business/revenue task as real-estate research', () => {
+    assert.equal(isExplicitRealEstateObjective(nsosObjective), false);
+    const plan = understandAndPlanObjective(nsosObjective);
+    assert.match(plan.objective.desiredOutcome, /NSOS Technology/);
+    assert.doesNotMatch(plan.objective.desiredOutcome, /real estate companies in Lagos/i);
+    assert.ok(plan.subtasks.every((task) => task.status === 'pending'));
+  });
+
+  it('classifies an explicitly requested real-estate task as real estate', () => {
+    assert.equal(isExplicitRealEstateObjective('Research 20 real estate developers in Lagos'), true);
+  });
+
+  it('rejects a generated plan that substitutes real estate for another objective', () => {
+    assert.equal(
+      isGeneratedObjectiveScopeCompatible(nsosObjective, {
+        summary: 'Research 20 real estate developers in Lagos',
+        subtasks: [{ title: 'Lagos real estate company discovery' }],
+      }),
+      false,
+    );
+  });
+
+  it('does not invent completed work or passing tests in offline business mode', () => {
+    const mission = synthesizeAutonomousMission('mission-test', nsosObjective);
+    assert.equal(mission.currentStage, 'Plan ready — business execution not performed');
+    assert.equal(mission.files.length, 0);
+    assert.equal(mission.execution.exitCode, -1);
+    assert.equal(mission.execution.testsPassed, 0);
+    assert.ok(mission.subtasks?.every((task) => task.status === 'pending'));
+    assert.match(mission.logs[0].message, /No market research.*was performed/);
+  });
+
+  it('does not use Nigeria alone as a real-estate trigger', () => {
+    assert.equal(isExplicitRealEstateObjective('Find five Nigerian healthcare providers'), false);
+  });
+});
