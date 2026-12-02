@@ -7,7 +7,7 @@ import {
 } from '../src/services/plannerEngine';
 import { synthesizeAutonomousMission } from '../src/services/autonomousEngine';
 
-const nsosObjective = \`Re-execute the NSOS Technology Revenue Operations assignment. Research NSOS Technology and its actual products, identify five relevant customer segments, rank three revenue opportunities, create a seven-day plan, identify five genuine prospects, draft personalised outreach messages and create a lead tracker. Do not invent research or contacts. Do not send messages or change production systems.\`;
+const nsosObjective = 'Re-execute the NSOS Technology Revenue Operations assignment. Research NSOS Technology and its actual products, identify five relevant customer segments, rank three revenue opportunities, create a seven-day plan, identify five genuine prospects, draft personalised outreach messages and create a lead tracker. Do not invent research or contacts. Do not send messages or change production systems.';
 
 describe('mission integrity', () => {
   it('does not classify a Nigerian business/revenue task as real-estate research', () => {
