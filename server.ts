@@ -26,6 +26,7 @@ import { listObjectiveTemplates, getObjectiveTemplate, instantiateObjectiveTempl
 import { listSkills, getSkill, resolveSkills } from "./server/skillRegistry";
 import { runMiroFishSimulation } from "./server/simulationProvider";
 import { generateBusinessResearchMission } from "./server/businessResearch";
+import { startWorkforceRuntime } from "./server/workforceRuntime";
 
 dotenv.config();
 
@@ -56,6 +57,7 @@ async function runGit(args: string[], token?: string) {
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
 const httpServer = http.createServer(app);
+let stopWorkforceRuntime: (() => Promise<void>) | undefined;
 if (process.env.VERCEL !== "1") {
   terminalWs.init(httpServer);
 }
@@ -2825,6 +2827,12 @@ app.post("/api/files/delete", requireRole(["admin","engineer"]), async (req, res
 // Vite middleware setup
 async function startServer() {
   await db.ready();
+  jobQueue.recoverPersistedJobs();
+
+  if (process.env.WORKFORCE_WORKER_ENABLED === "true") {
+    const workforceRuntime = await startWorkforceRuntime();
+    stopWorkforceRuntime = workforceRuntime.stop;
+  }
   if (process.env.NODE_ENV !== "production") {
     const vite = await createViteServer({
       server: {
@@ -2845,10 +2853,31 @@ async function startServer() {
     });
   }
 
-  if (process.env.AUTONOMY_ENABLED === "true") void autonomy.start();
+  if (process.env.AUTONOMY_ENABLED === "true" && process.env.WORKFORCE_WORKER_ENABLED !== "true") {
+    void autonomy.start();
+  }
   httpServer.listen(PORT, "0.0.0.0", () => {
     console.log(`AgentStation fullstack server running on http://0.0.0.0:${PORT}`);
+    console.log("[RUNTIME] persistent Express server ready", {
+      vercel: process.env.VERCEL === "1",
+      workforceWorker: process.env.WORKFORCE_WORKER_ENABLED === "true",
+      autonomyEnabled: process.env.AUTONOMY_ENABLED === "true",
+    });
   });
+
+  const shutdown = (signal: string) => {
+    console.info("[RUNTIME] graceful shutdown requested", signal);
+    void (async () => {
+      await stopWorkforceRuntime?.();
+      await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+      process.exit(0);
+    })().catch((error) => {
+      console.error("[RUNTIME] graceful shutdown failed", error);
+      process.exit(1);
+    });
+  };
+  process.once("SIGTERM", () => shutdown("SIGTERM"));
+  process.once("SIGINT", () => shutdown("SIGINT"));
 }
 
 export { app };
