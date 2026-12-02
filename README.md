@@ -604,3 +604,13 @@ MIT. See [LICENSE](./LICENSE).
 <sub>Engineered for autonomous AI operations · 2026</sub>
 
 </div>
+
+## Enzonic persistent runtime
+
+AgentStation's Express app is intended to run in Enzonic Deploy **server mode**, not request-scoped functions. It listens on `PORT`; Enzonic detects the long-running Express listener. The existing Business plan is the target runtime so SSE connections and long-running mission requests are not constrained by Vercel's 300-second function lifecycle.
+
+Set these in Enzonic's encrypted environment: `NODE_ENV=production`, `AGENTSTATION_STORAGE=postgres`, `DATABASE_URL`, `AGENTIC_API_KEY`, `GEMINI_API_KEY`, `SESSION_SECRET`, `ENCRYPTION_KEY`, `WORKFORCE_WORKER_ENABLED=true`, and `AUTONOMY_ENABLED=false`. The durable worker starts inside the persistent server process, checks PostgreSQL before reporting online, and stops gracefully on SIGTERM/SIGINT. Recurring autonomous goals remain disabled by default.
+
+The manual workflow `.github/workflows/deploy-enzonic-preview.yml` is preview-only and requires a separately scoped `ENZONIC_TOKEN` GitHub Actions secret. The existing Enzonic MCP token is read-only and must not be reused for deployment. No production promotion is configured.
+
+**Budget guardrail:** AgentStation may use at most **$100** of the existing Enzonic grant; **$400 remains reserved for NSOS**. No extra charges, overages, paid add-ons or provisioning are authorized. Deployment remains blocked until the current balance and enforceable spend boundary are verified.
