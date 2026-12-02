@@ -49,7 +49,11 @@ export async function executeAutonomousPipeline(
       const contentType = res.headers.get('content-type') || '';
       if (contentType.includes('application/json')) {
         const data = await res.json();
-        if (res.status === 202 && data?.durable === true && typeof data.taskId === "string") {
+        if (res.status === 202 && data?.durable === true && (Array.isArray(data.taskIds) || typeof data.taskId === "string")) {
+          const taskIds: string[] = Array.isArray(data.taskIds) && data.taskIds.length
+            ? data.taskIds.filter((id: unknown): id is string => typeof id === "string")
+            : [data.taskId];
+          const expected = new Set(taskIds);
           const deadline = Date.now() + 20 * 60 * 1000;
           while (Date.now() < deadline) {
             let taskResponse: Response;
@@ -64,21 +68,65 @@ export async function executeAutonomousPipeline(
             }
             const taskData = await taskResponse.json().catch(() => ({}));
             if (!taskResponse.ok) throw new DurableMissionExecutionError(taskData?.error || "Could not read durable mission status.");
-            const task = Array.isArray(taskData.tasks)
-              ? taskData.tasks.find((item: any) => item.id === data.taskId)
-              : undefined;
-            if (task?.status === "completed" && task.result) {
-              if (!isGeneratedObjectiveScopeCompatible(prompt, task.result)) {
-                throw new DurableMissionExecutionError("The durable research result did not preserve the requested mission scope.");
+            const tasks = Array.isArray(taskData.tasks)
+              ? taskData.tasks.filter((item: any) => expected.has(item.id))
+              : [];
+            if (tasks.length === expected.size && tasks.every((task: any) => task.status === "completed" || task.status === "failed")) {
+              const failed = tasks.filter((task: any) => task.status === "failed");
+              if (failed.length) {
+                throw new DurableMissionExecutionError(`The persistent workforce completed with ${failed.length} failed role(s): ${failed.map((task: any) => task.agentId).join(", ")}.`);
               }
-              return buildMissionFromGenerated(missionId, prompt, task.result);
-            }
-            if (task?.status === "failed") {
-              throw new DurableMissionExecutionError(typeof task.error === "string" ? task.error : "The durable workforce task failed.");
+              // The dedicated business-research worker returns a complete, grounded
+              // mission payload. General missions return role-specific evidence.
+              if (tasks.length === 1 && tasks[0].agentId === "researcher" && tasks[0].result?.researchSources) {
+                const research = tasks[0].result;
+                if (!isGeneratedObjectiveScopeCompatible(prompt, research)) {
+                  throw new DurableMissionExecutionError("The durable research result did not preserve the requested mission scope.");
+                }
+                return buildMissionFromGenerated(missionId, prompt, research);
+              }
+              const roleNames: Record<string, string> = {
+                researcher: "Hermes — Research",
+                architect: "Atlas — Architecture",
+                engineer: "Cypher — Engineering",
+                qa: "Sentinel — Quality Assurance",
+                documenter: "Vesper — Documentation",
+              };
+              const files = tasks.map((task: any) => {
+                const text = typeof task.result?.text === "string"
+                  ? task.result.text
+                  : JSON.stringify(task.result ?? {}, null, 2);
+                return {
+                  name: `${task.agentId}-report.md`,
+                  path: `reports/${task.agentId}-report.md`,
+                  language: "markdown",
+                  content: `# ${roleNames[task.agentId] || task.agentId}\n\n**Mission:** ${prompt}\n\n**Provider:** ${task.result?.provider || "workforce provider"}\n\n${text}`,
+                };
+              });
+              const logs = tasks.map((task: any) => ({
+                role: task.agentId,
+                agentName: roleNames[task.agentId] || task.agentId,
+                type: "status",
+                message: `${roleNames[task.agentId] || task.agentId} completed its assigned mission work.`,
+                details: task.result?.model ? `Model: ${task.result.model}` : undefined,
+              }));
+              return buildMissionFromGenerated(missionId, prompt, {
+                missionTitle: "AgentStation AI Workforce Report",
+                files,
+                logs,
+                execution: {
+                  command: "Not run",
+                  stdout: "The workforce completed its role-based analysis. No code execution or automated tests were reported by these agent tasks.",
+                  exitCode: -1,
+                  testsPassed: 0,
+                  testsFailed: 0,
+                  durationMs: 0,
+                },
+              });
             }
             await new Promise((resolve) => setTimeout(resolve, 2000));
           }
-          throw new DurableMissionExecutionError("The mission is still running in AgentStation's background workforce. Reopen the saved mission to reconnect to its durable task.");
+          throw new DurableMissionExecutionError("The mission is still running in AgentStation's background workforce. Reopen the saved mission to reconnect to its durable tasks.");
         }
         const generated = data.mission || (data.files ? data : null);
         if (data.success && generated) {
