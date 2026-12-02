@@ -86,23 +86,29 @@ export async function enqueueDurableAgents(input: {
     if (!String(task.objective || "").trim()) throw new Error("Objective required for " + task.agentId);
   }
 
-  if (input.missionId && tasks.length === 1) {
-    const spec = tasks[0];
+  if (input.missionId) {
     const existingRows = await db.query(
-      "SELECT * FROM agent_tasks WHERE mission_id=$1 AND agent_id=$2 AND objective=$3 AND status IN ('queued','running','completed') ORDER BY created_at DESC LIMIT 1",
-      [input.missionId, spec.agentId, String(spec.objective).trim()],
+      "SELECT * FROM agent_tasks WHERE mission_id=$1 AND agent_id = ANY($2::text[]) ORDER BY created_at DESC",
+      [input.missionId, tasks.map((task) => task.agentId)],
     );
-    if (existingRows.length) {
-      const existing = existingRows[0];
+    const matched = tasks.map((spec) => existingRows.find((row: any) =>
+      String(row.agent_id) === spec.agentId && String(row.objective).trim() === String(spec.objective).trim()
+    ));
+    if (matched.every(Boolean)) {
+      const rows = matched as any[];
+      const mapped = rows.map(taskFromRow);
       return {
-        objectiveRunId: String(existing.objective_run_id),
-        count: 1,
-        queued: existing.status === "queued" ? 1 : 0,
-        completed: existing.status === "completed" ? 1 : 0,
-        failed: 0,
-        tasks: [taskFromRow(existing)],
-        objective: { templateId: "custom-dispatch", name: "Custom Agent Dispatch", outcome: "Resume the existing durable task for this mission." },
+        objectiveRunId: String(rows[0].objective_run_id),
+        count: mapped.length,
+        queued: mapped.filter((task) => task.status === "queued").length,
+        completed: mapped.filter((task) => task.status === "completed").length,
+        failed: mapped.filter((task) => task.status === "failed").length,
+        tasks: mapped,
+        objective: { templateId: "custom-dispatch", name: "Custom Agent Dispatch", outcome: "Resume the existing durable tasks for this mission." },
       };
+    }
+    if (matched.some(Boolean)) {
+      throw new Error("A partial durable task set already exists for this mission; refusing to create duplicate agent work.");
     }
   }
 
