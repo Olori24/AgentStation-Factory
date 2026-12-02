@@ -82,6 +82,22 @@ describe('mission continuation routing', () => {
     assert.equal(result.requiresSavedMission, true);
     assert.equal(result.resumed, false);
   });
+
+  it('does not resume an unrelated saved sales or prospecting mission', () => {
+    const unrelated = { id: 'mission-real-estate-sales', prompt: 'Find Lagos real estate developers and prepare a sales outreach campaign.' };
+    const result = resolveMissionPrompt('start execution', unrelated, [unrelated]);
+    assert.equal(result.requiresSavedMission, true);
+    assert.equal(result.resumed, false);
+    assert.equal(result.prompt, 'start execution');
+  });
+
+  it('prefers the saved NSOS revenue objective over a generic active mission', () => {
+    const generic = { id: 'mission-generic', prompt: 'start execution', files: [{ name: 'unrelated.py' }] };
+    const result = resolveMissionPrompt('continue', generic, [savedNsosMission]);
+    assert.equal(result.resumed, true);
+    assert.equal(result.mission?.id, 'mission-nsos-revenue');
+    assert.equal(result.prompt, nsosObjective);
+  });
   it('does not hijack a new explicit objective', () => {
     const result = resolveMissionPrompt('Build a new school admissions platform', savedNsosMission, [savedNsosMission]);
     assert.equal(result.resumed, false);
