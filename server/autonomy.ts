@@ -42,6 +42,7 @@ class AutonomyScheduler {
   private runningCount = 0;
   private lastTickAt: string | null = null;
   private lastTickError: string | null = null;
+  private tickInProgress = false;
 
   constructor() { this.load(); }
 
@@ -140,17 +141,25 @@ class AutonomyScheduler {
 
   async start() {
     if (process.env.AUTONOMY_ENABLED !== "true" || process.env.VERCEL === "1" || this.timer) return;
+    const status = await this.status();
+    if (!status.durableStore) throw new Error("Always-on autonomy requires a reachable PostgreSQL DATABASE_URL");
+    if (!isAgentRouterConfigured()) throw new Error("Always-on autonomy requires AGENTIC_API_KEY");
     const runTick = async () => {
+      if (this.tickInProgress) return;
+      this.tickInProgress = true;
       try {
         await this.tick();
         this.lastTickAt = new Date().toISOString();
         this.lastTickError = null;
       } catch (e) {
         this.lastTickError = (e as Error).message;
+        console.error("[AUTONOMY] scheduler tick failed:", this.lastTickError);
+      } finally {
+        this.tickInProgress = false;
       }
     };
     await runTick();
-    this.timer = setInterval(() => { void runTick(); }, Number(process.env.AUTONOMY_TICK_MS || 15000));
+    this.timer = setInterval(() => { void runTick(); }, Math.max(5000, Number(process.env.AUTONOMY_TICK_MS || 15000)));
   }
 
   stop() {
