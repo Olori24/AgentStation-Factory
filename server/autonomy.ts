@@ -40,6 +40,8 @@ class AutonomyScheduler {
   private goals: AutonomousGoal[] = [];
   private timer?: NodeJS.Timeout;
   private runningCount = 0;
+  private lastTickAt: string | null = null;
+  private lastTickError: string | null = null;
 
   constructor() { this.load(); }
 
@@ -138,8 +140,17 @@ class AutonomyScheduler {
 
   async start() {
     if (process.env.VERCEL === "1" || this.timer) return;
-    await this.tick().catch(() => {});
-    this.timer = setInterval(() => void this.tick().catch(() => {}), Number(process.env.AUTONOMY_TICK_MS || 15000));
+    const runTick = async () => {
+      try {
+        await this.tick();
+        this.lastTickAt = new Date().toISOString();
+        this.lastTickError = null;
+      } catch (e) {
+        this.lastTickError = (e as Error).message;
+      }
+    };
+    await runTick();
+    this.timer = setInterval(() => { void runTick(); }, Number(process.env.AUTONOMY_TICK_MS || 15000));
   }
 
   stop() {
@@ -153,12 +164,15 @@ class AutonomyScheduler {
     return {
       enabled: process.env.AUTONOMY_ENABLED !== "false",
       durableStore: durable,
-      running: Boolean(this.timer) || process.env.AUTONOMY_ENABLED !== "false",
+      running: Boolean(this.timer),
+      workerActive: Boolean(this.timer),
+      lastTickAt: this.lastTickAt,
+      lastTickError: this.lastTickError,
       totalGoals: goals.length,
       activeGoals: goals.filter(g => g.status === "active").length,
       runningJobs: this.runningCount,
       maxConcurrency: MAX_CONCURRENCY,
-      heartbeatAt: new Date().toISOString()
+      heartbeatAt: this.lastTickAt
     };
   }
 
@@ -236,7 +250,17 @@ class AutonomyScheduler {
     return g;
   }
 
-  async tickOnce() { await this.tick(); return this.status(); }
+  async tickOnce() {
+    try {
+      await this.tick();
+      this.lastTickAt = new Date().toISOString();
+      this.lastTickError = null;
+    } catch (e) {
+      this.lastTickError = (e as Error).message;
+      throw e;
+    }
+    return this.status();
+  }
 
   private async tick() {
     const db = await getSql();
