@@ -153,7 +153,7 @@ export function synthesizeAutonomousMission(
       id: missionId,
       prompt,
       createdAt: 'Just now',
-      status: 'completed',
+      status: 'idle',
       currentStage: 'Plan ready — business execution not performed',
       progressPercent: 20,
       files: [],
