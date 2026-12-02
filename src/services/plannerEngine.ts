@@ -11,7 +11,11 @@ export interface PlanGenerationResult {
 }
 
 export function isExplicitRealEstateObjective(prompt: string): boolean {
-  return /\b(real estate|property developer|property development|property market|realty|housing development|commercial property)\b/i.test(prompt);
+  const match = /\\b(real estate|property developer|property development|property market|realty|housing development|commercial property)\\b/i.exec(prompt);
+  if (!match || match.index === undefined) return false;
+  const precedingContext = prompt.slice(Math.max(0, match.index - 100), match.index);
+  if (/\\b(incorrectly|wrong|unrelated|instead of|rather than|not|never|avoid|do not|don't|exclude|previous|stop|prevent|reject)\\b/i.test(precedingContext)) return false;
+  return true;
 }
 
 export function isGeneratedObjectiveScopeCompatible(prompt: string, generated: unknown): boolean {
