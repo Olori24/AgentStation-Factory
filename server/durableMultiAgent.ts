@@ -146,8 +146,8 @@ export async function enqueueDurableAgents(input: {
 }
 
 function isBusinessResearchObjective(objective: string) {
-  return /\\b(revenue operations|business development|customer acquisition|lead generation|prospecting|sales pipeline|paying customers|prospect research|outreach campaign)\\b/i.test(objective) &&
-    !/\\b(build|create|develop)\\b.{0,40}\\b(app|software|platform|api|system|dashboard)\\b/i.test(objective);
+  return /\b(revenue operations|business development|customer acquisition|lead generation|prospecting|sales pipeline|paying customers|prospect research|outreach campaign)\b/i.test(objective) &&
+    !/\b(build|create|develop)\b.{0,40}\b(app|software|platform|api|system|dashboard)\b/i.test(objective);
 }
 
 async function execute(agent: any, task: AgentTask) {
