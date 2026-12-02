@@ -274,13 +274,23 @@ function AgentStationApp() {
             const task = Array.isArray(taskData.tasks)
               ? taskData.tasks.find((entry: any) =>
                   (entry.id === item.metadata?.durableTaskId || (entry.agentId === 'researcher' && entry.objective === item.prompt)) &&
-                  entry.status === 'completed' &&
-                  entry.result &&
-                  typeof entry.result === 'object' &&
-                  (entry.result.businessOverview || entry.result.prospects || entry.result.revenueOpportunities)
+                  (entry.status === 'completed' || entry.status === 'failed')
                 )
               : undefined;
-            return task ? buildMissionFromGenerated(item.id, item.prompt, task.result) : null;
+            if (!task) return null;
+            if (task.status === 'failed') {
+              return {
+                ...item,
+                status: 'failed',
+                currentStage: 'Background research failed',
+                progressPercent: 0,
+                metadata: { ...(item.metadata || {}), durableTaskStatus: 'failed', durableTaskError: task.error || 'Research task failed' },
+              } as SquadMission;
+            }
+            return task.result && typeof task.result === 'object' &&
+              (task.result.businessOverview || task.result.prospects || task.result.revenueOpportunities)
+              ? buildMissionFromGenerated(item.id, item.prompt, task.result)
+              : null;
           } catch {
             return null;
           }
