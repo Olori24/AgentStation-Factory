@@ -374,6 +374,8 @@ function AgentStationApp() {
     }));
 
     try {
+      // Simulated software-agent hand-offs are disabled for business operations plans.
+      if (proposedPlan.deliverableType !== 'business_operations') {
       // Emit initial Atlas SSE telemetry
       fetch('/api/stream/test-emit', {
         method: 'POST',
@@ -462,8 +464,10 @@ function AgentStationApp() {
         );
       }, 3600);
 
-      // Trigger autonomous task planner to generate actionable subtasks in database
-      fetch('/api/tasks/plan', {
+      }
+
+      // Persist server-side plans only for workflows supported by the code-generation planner.
+      if (proposedPlan.deliverableType !== 'business_operations') fetch('/api/tasks/plan', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
