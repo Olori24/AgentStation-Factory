@@ -303,10 +303,11 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
     parameters: {
       type: 'object',
       properties: {
-        toolName: { type: 'string', description: 'Exact tool name returned by enzonic_list_readonly_tools' },
+        toolName: { type: 'string', description: 'Optional exact tool name returned by enzonic_list_readonly_tools' },
+        query: { type: 'string', description: 'Short intent such as list projects or inspect deployments; used only to select among read-only tool names' },
         arguments: { type: 'object', description: 'Arguments matching the returned input schema' },
       },
-      required: ['toolName', 'arguments'],
+      required: ['query'],
     },
   },
 ];
@@ -657,10 +658,10 @@ export class ToolExecutionEngine {
         }
 
         case 'enzonic_call_readonly_tool': {
-          if (typeof input.toolName !== 'string' || !input.arguments || typeof input.arguments !== 'object' || Array.isArray(input.arguments)) {
+          if ((input.toolName !== undefined && typeof input.toolName !== 'string') || (input.query !== undefined && typeof input.query !== 'string') || (input.arguments !== undefined && (!input.arguments || typeof input.arguments !== 'object' || Array.isArray(input.arguments)))) {
             throw new Error('Invalid Enzonic read-only tool request');
           }
-          data = await enzonicCallReadOnlyTool(input.toolName, input.arguments);
+          data = await enzonicCallReadOnlyTool(input.toolName, input.arguments || {}, input.query);
           break;
         }
 
