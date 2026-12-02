@@ -1,0 +1,23 @@
+name: Enzonic Preview Deploy
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy-preview:
+    if: github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout selected branch
+        uses: actions/checkout@v4
+      - name: Deploy preview to Enzonic
+        id: deploy
+        uses: enzonic/deploy-action@v1
+        with:
+          token: ${{ secrets.ENZONIC_TOKEN }}
+          project: agentstation-workforce
+      - name: Report preview URL
+        run: echo "Enzonic preview: ${{ steps.deploy.outputs.url }}"
