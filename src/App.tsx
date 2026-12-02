@@ -273,7 +273,7 @@ function AgentStationApp() {
             const taskData = await taskResponse.json();
             const task = Array.isArray(taskData.tasks)
               ? taskData.tasks.find((entry: any) =>
-                  (entry.id === item.metadata?.durableTaskId || (entry.agentId === 'researcher' && entry.objective === item.prompt)) &&
+                  (entry.id === (item as any).metadata?.durableTaskId || (entry.agentId === 'researcher' && entry.objective === item.prompt)) &&
                   (entry.status === 'completed' || entry.status === 'failed')
                 )
               : undefined;
