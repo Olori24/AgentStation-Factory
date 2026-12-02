@@ -1078,6 +1078,17 @@ app.post("/api/agents/run", requireRole(["admin","engineer"]), async (req, res) 
     return res.status(400).json({ error: "Missing or invalid prompt" });
   }
 
+  const isBusinessOperationsTask =
+    /\b(revenue operations|business development|customer acquisition|lead generation|prospecting|sales pipeline|paying customers|prospect research|outreach campaign)\b/i.test(prompt) &&
+    !/\b(build|create|develop)\b.{0,40}\b(app|software|platform|api|system|dashboard)\b/i.test(prompt);
+  if (isBusinessOperationsTask) {
+    return res.status(409).json({
+      success: false,
+      code: "BUSINESS_RESEARCH_WORKFLOW_UNAVAILABLE",
+      error: "This endpoint is a software-code generator, not a verified business-research executor. No code, research, prospects or tests were generated. Use the business planning workflow and report unavailable research capability honestly.",
+    });
+  }
+
   const ai = getGenAI();
   if (ai) {
     try {
