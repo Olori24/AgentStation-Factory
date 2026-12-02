@@ -256,8 +256,13 @@ function AgentStationApp() {
             : item as SquadMission;
         });
 
+        let latestLocalMissions = missionHistory;
+        try {
+          const saved = JSON.parse(localStorage.getItem('agentstation_missions_v1') || '[]');
+          if (Array.isArray(saved)) latestLocalMissions = saved;
+        } catch {}
         const candidates = new Map<string, SquadMission>();
-        [...serverMissions, ...missionHistory].forEach((item) => {
+        [...serverMissions, ...latestLocalMissions].forEach((item) => {
           if (item?.id && item.status === 'running') candidates.set(item.id, item);
         });
 
@@ -292,23 +297,32 @@ function AgentStationApp() {
         setMissionHistory((prev) => {
           const merged = [...serverMissions];
           prev.forEach((p) => {
-            if (!merged.some((m) => m.id === p.id)) merged.push(p);
+            const index = merged.findIndex((m) => m.id === p.id);
+            if (index < 0) merged.push(p);
+            else if (p.status === 'completed' && merged[index].status !== 'completed') merged[index] = p;
           });
           try {
             localStorage.setItem('agentstation_missions_v1', JSON.stringify(merged));
           } catch {}
           return merged;
         });
-        setMission((current) => serverMissions.find((item) => item.id === current.id) || current);
+        setMission((current) => {
+          const recoveredCurrent = serverMissions.find((item) => item.id === current.id);
+          return current.status === 'completed' && recoveredCurrent?.status !== 'completed'
+            ? current
+            : recoveredCurrent || current;
+        });
       } catch {
         // Offline fallback
       }
     };
     loadServerMissions();
+    const missionRecoveryInterval = setInterval(loadServerMissions, 10000);
 
     return () => {
       isMounted = false;
       clearInterval(interval);
+      clearInterval(missionRecoveryInterval);
     };
   }, []);
 
