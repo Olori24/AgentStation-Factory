@@ -250,7 +250,17 @@ class AutonomyScheduler {
     return g;
   }
 
-  async tickOnce() { await this.tick(); return this.status(); }
+  async tickOnce() {
+    try {
+      await this.tick();
+      this.lastTickAt = new Date().toISOString();
+      this.lastTickError = null;
+    } catch (e) {
+      this.lastTickError = (e as Error).message;
+      throw e;
+    }
+    return this.status();
+  }
 
   private async tick() {
     const db = await getSql();
