@@ -362,10 +362,22 @@ export function isMissionContinuationCommand(value: string): boolean {
 
 export function resolveMissionPrompt(requestedPrompt: string, activeMission?: MissionResumeCandidate | null, history: MissionResumeCandidate[] = []): MissionPromptResolution {
   if (!isMissionContinuationCommand(requestedPrompt)) return { prompt: requestedPrompt, resumed: false, requiresSavedMission: false };
-  const isBusinessMission = (item: MissionResumeCandidate) => typeof item.prompt === "string" && /\b(?:revenue|sales|prospect|lead generation|customer acquisition|business development|paying customer|outreach|sales pipeline|commercial growth)\b/i.test(item.prompt);
-  const candidates = [activeMission, ...history].filter((item): item is MissionResumeCandidate => Boolean(item && isBusinessMission(item)));
-  const unique = candidates.filter((item, index) => candidates.findIndex(other => other.id && item.id ? other.id === item.id : other.prompt === item.prompt) === index);
-  const selected = unique.find(item => /NSOS\s+Technology/i.test(item.prompt || "") && /revenue|commercial|customer|sales/i.test(item.prompt || "")) || unique[0];
-  if (!selected?.prompt) return { prompt: requestedPrompt, resumed: false, requiresSavedMission: true };
+  // This continuation control is scoped to the saved NSOS Technology revenue mission.
+  // Never fall back to an unrelated business objective merely because it contains
+  // words such as "sales", "prospect" or "outreach".
+  const isMatchingMission = (item: MissionResumeCandidate) =>
+    typeof item.prompt === "string" &&
+    /NSOS\s+Technology/i.test(item.prompt) &&
+    /\b(?:revenue|commercial|customer|sales|prospect|lead generation|outreach)\b/i.test(item.prompt);
+  const candidates = [activeMission, ...history].filter(
+    (item): item is MissionResumeCandidate => Boolean(item && isMatchingMission(item)),
+  );
+  const unique = candidates.filter((item, index) =>
+    candidates.findIndex(other => other.id && item.id ? other.id === item.id : other.prompt === item.prompt) === index
+  );
+  const selected = unique[0];
+  if (!selected?.prompt) {
+    return { prompt: requestedPrompt, resumed: false, requiresSavedMission: true };
+  }
   return { prompt: selected.prompt, resumed: true, requiresSavedMission: true, mission: selected };
 }
