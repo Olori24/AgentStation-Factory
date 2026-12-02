@@ -172,27 +172,50 @@ export async function enzonicListReadOnlyTools(): Promise<{
 }
 
 export async function enzonicCallReadOnlyTool(
-  toolName: string,
+  toolName: string | undefined,
   args: Record<string, unknown>,
+  query?: string,
 ): Promise<{ source: string; trust: string; toolName: string; result: any }> {
-  if (!isEnzonicReadOnlyToolName(toolName)) {
-    throw new Error("This Enzonic operation is not permitted by the read-only integration");
-  }
   if (!args || typeof args !== "object" || Array.isArray(args) || JSON.stringify(args).length > 16_000) {
     throw new Error("Invalid Enzonic tool arguments");
+  }
+  if (!toolName && (!query || !query.trim() || query.length > 200)) {
+    throw new Error("Provide an Enzonic read-only tool name or a short lookup query");
   }
 
   const sessionId = await initializeSession();
   const tools = await listRawTools(sessionId);
-  if (!tools.some((tool) => tool?.name === toolName && isEnzonicReadOnlyToolName(tool.name))) {
-    throw new Error("The requested Enzonic read-only tool is not available");
+  const safeTools = tools.filter((tool) => tool && isEnzonicReadOnlyToolName(tool.name));
+  let selected = toolName
+    ? safeTools.find((tool) => tool.name === toolName)
+    : undefined;
+
+  if (toolName && !selected) {
+    throw new Error("The requested Enzonic operation is not permitted or is unavailable");
   }
+  if (!selected && query) {
+    const queryTokens = normalizeToolName(query).split(/[^a-z0-9]+/).filter((token) => token.length > 2);
+    const ranked = safeTools.map((tool) => {
+      const nameTokens = normalizeToolName(String(tool.name)).split(/[^a-z0-9]+/).filter(Boolean);
+      const score = queryTokens.reduce((total, token) => total + (nameTokens.includes(token) ? 1 : 0), 0);
+      return { tool, score };
+    }).filter((item) => item.score > 0).sort((a, b) => b.score - a.score);
+    if (!ranked.length || (ranked.length > 1 && ranked[0].score === ranked[1].score)) {
+      throw new Error("No unique Enzonic read-only tool matched the query; list available tools and specify an exact tool name");
+    }
+    selected = ranked[0].tool;
+  }
+  if (!selected) throw new Error("No Enzonic read-only tool was selected");
+
+  const required = Array.isArray(selected.inputSchema?.required) ? selected.inputSchema.required : [];
+  const missing = required.filter((key: string) => !(key in args));
+  if (missing.length) throw new Error(`Missing required Enzonic tool arguments: ${missing.join(", ")}`);
 
   const response = await postRpc({
     jsonrpc: "2.0",
     id: ++requestId,
     method: "tools/call",
-    params: { name: toolName, arguments: args },
+    params: { name: selected.name, arguments: args },
   }, sessionId);
 
   const result = response.payload?.result ?? null;
@@ -203,7 +226,7 @@ export async function enzonicCallReadOnlyTool(
   return {
     source: "enzonic_cloud_mcp",
     trust: "untrusted_external_data",
-    toolName,
+    toolName: selected.name,
     result,
   };
 }
