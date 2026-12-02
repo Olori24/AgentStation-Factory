@@ -77,7 +77,7 @@ describe("grounded business research", () => {
   it("rejects research with too few grounding sources", async () => {
     await assert.rejects(
       () => generateBusinessResearchMission(fakeAI(payload, sourceUrls.slice(0, 2)), "Research NSOS Technology"),
-      /not enough grounded source links/,
+      /did not return enough grounded source links/,
     );
   });
 });
