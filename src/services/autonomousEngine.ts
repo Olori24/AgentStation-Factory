@@ -22,7 +22,7 @@ export async function executeAutonomousPipeline(
   const { missionId, prompt, aiProvider = 'gemini', ollamaModel, existingFiles } = options;
 
   // 1. First, attempt to contact the full-stack server if available
-  const isBusinessOperationsPrompt = /\\b(revenue|sales|prospect|lead generation|customer acquisition|business development|paying customer|outreach|sales pipeline|commercial growth)\\b/i.test(prompt);
+  const isBusinessOperationsPrompt = /\b(revenue|sales|prospect|lead generation|customer acquisition|business development|paying customer|outreach|sales pipeline|commercial growth)\b/i.test(prompt);
   let backendNotice = "";
   try {
     const res = await fetch('/api/agents/run', {
