@@ -85,13 +85,17 @@ QUALITY RULES:
 
   const data = parseJson(String(response?.text || ""));
   const prospects = Array.isArray(data.prospects) ? data.prospects : [];
+  const seenCompanies = new Set<string>();
+  const seenProspectSources = new Set<string>();
   const verifiedProspects = prospects.filter((prospect: any) => {
-    const url = safeHttpUrl(prospect?.sourceUrl);
-    return Boolean(
-      typeof prospect?.company === "string" && prospect.company.trim() &&
-      typeof prospect?.fitReason === "string" && prospect.fitReason.trim() &&
-      url && groundedUrls.has(url)
-    );
+    const company = typeof prospect?.company === "string" ? prospect.company.trim().toLowerCase() : "";
+    const sourceUrl = safeHttpUrl(prospect?.sourceUrl);
+    const website = safeHttpUrl(prospect?.website);
+    if (!company || !prospect?.fitReason?.trim() || !sourceUrl || !website ||
+        !groundedUrls.has(sourceUrl) || seenCompanies.has(company) || seenProspectSources.has(sourceUrl)) return false;
+    seenCompanies.add(company);
+    seenProspectSources.add(sourceUrl);
+    return true;
   }).slice(0, 5);
   if (verifiedProspects.length !== 5) {
     throw new Error(`Grounded research verified ${verifiedProspects.length} of the required 5 prospects. AgentStation will not invent the missing prospects; refine the target segment or rerun research.`);
@@ -100,6 +104,11 @@ QUALITY RULES:
   const sourceRows = groundedSources.filter((source, index, all) =>
     all.findIndex((candidate) => candidate.url === source.url) === index
   );
+  const suggestionHtml = String(candidate?.groundingMetadata?.searchEntryPoint?.renderedContent || "");
+  const searchSuggestions = Array.from(suggestionHtml.matchAll(/<a[^>]+href=["']([^"']+)["'][^>]*>([\\s\\S]*?)<\\/a>/gi))
+    .map((match) => ({ url: safeHttpUrl(match[1]), title: match[2].replace(/<[^>]*>/g, "").trim() }))
+    .filter((item) => item.url && item.title)
+    .slice(0, 8);
   const modelSources = Array.isArray(data.sources) ? data.sources : [];
   const citedSources: GroundedSource[] = modelSources.reduce((items: GroundedSource[], source: any) => {
     const url = safeHttpUrl(source?.url);
@@ -112,7 +121,8 @@ QUALITY RULES:
   const opportunities = Array.isArray(data.revenueOpportunities) ? data.revenueOpportunities : [];
   const plan = Array.isArray(data.sevenDayPlan) ? data.sevenDayPlan : [];
   const products = Array.isArray(data.productsServices) ? data.productsServices : [];
-  if (segments.length < 5 || opportunities.length < 3 || plan.length < 7 || products.length < 1) {
+  const planDays = new Set(plan.map((item: any) => Number(item.day)));
+  if (segments.length < 5 || opportunities.length < 3 || ![1, 2, 3, 4, 5, 6, 7].every((day) => planDays.has(day)) || products.length < 1) {
     throw new Error("Grounded research output is incomplete. Required products, 5 segments, 3 opportunities and a 7-day plan were not all returned.");
   }
 
@@ -162,6 +172,7 @@ QUALITY RULES:
     "## Risks and unknowns",
     markdownList(data.risksAndUnknowns || [], (item) => String(item)),
     "",
+    ...(searchSuggestions.length ? ["## Google Search suggestions", markdownList(searchSuggestions, (item) => `[${item.title}](${item.url})`), ""] : []),
     "## Grounding sources",
     markdownList(sources, (item) => `[${item.title}](${item.url})`),
     "",
