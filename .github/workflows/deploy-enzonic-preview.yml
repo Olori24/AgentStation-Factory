@@ -1,7 +1,6 @@
 name: Enzonic Preview Deploy
 
-"on":
-  workflow_dispatch:
+on:
   push:
     branches:
       - fix/mission-integrity-gate
@@ -11,10 +10,9 @@ permissions:
 
 jobs:
   deploy-preview:
-    if: ${{ github.ref != 'refs/heads/main' }}
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout selected branch
+      - name: Checkout preview branch
         uses: actions/checkout@v4
       - name: Deploy preview to Enzonic
         id: deploy
