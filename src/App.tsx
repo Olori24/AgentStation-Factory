@@ -361,7 +361,7 @@ function AgentStationApp() {
       role: 'system',
       agentName: 'AgentStation Core',
       type: 'status',
-      message: `Starting multi-agent execution pipeline for: "${promptText}"`,
+      message: `Preparing mission and checking execution capability for: "${promptText}"`,
     };
 
     setMission((prev) => ({
