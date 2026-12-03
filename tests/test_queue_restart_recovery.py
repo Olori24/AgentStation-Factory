@@ -22,7 +22,7 @@ def test_queue_recovers_expired_leases_and_fences_stale_workers():
 
 def test_queue_persists_claim_and_lease_recovery_before_execution():
     source = Path("server/queue.ts").read_text(encoding="utf-8")
-    tick_work = source.split("  private async tickWork()", 1)[1].split("\n  private recoverExpiredLeases()", 1)[0]
+    tick_work = source.split("  private async tick()", 1)[1].split("\n  private recoverExpiredLeases()", 1)[0]
     assert "await this.readyPromise" in tick_work
     assert "this.recoverExpiredLeases()" in tick_work
     assert "await db.flush()" in tick_work
