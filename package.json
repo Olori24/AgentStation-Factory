@@ -5,13 +5,16 @@
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
-    "build": "vite build && esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist/server.cjs",
+    "build": "tsc --noEmit && npm run test:mission-integrity && vite build && esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist/server.cjs && esbuild server/worker.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/worker.mjs",
     "start": "node dist/server.cjs",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
     "db:migrate": "node scripts/migrate.mjs",
     "demo": "node scripts/demo.mjs",
-    "sandbox:build": "node scripts/build-sandbox.mjs"
+    "sandbox:build": "node scripts/build-sandbox.mjs",
+    "test:mission-integrity": "tsx --test tests/missionIntegrity.test.ts tests/businessResearch.test.ts tests/workerRuntime.test.ts",
+    "worker": "node dist/worker.mjs",
+    "worker:dev": "tsx server/worker.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

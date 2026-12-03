@@ -38,7 +38,8 @@ import { CommandPalette } from './components/CommandPalette';
 import { DEFAULT_AGENTS, INITIAL_MISSION, GITHUB_REPO_INFO } from './data/defaults';
 import { SAMPLE_MISSIONS } from './data/sampleMissions';
 import { SquadMission, AgentProfile, AgentRole, AgentLogEntry, WorkspaceFile, VideoProject, CiStatusInfo, TerminalStreamMessage } from './types';
-import { executeAutonomousPipeline, simulateSandboxCommand } from './services/autonomousEngine';
+import { buildMissionFromGenerated, executeAutonomousPipeline, simulateSandboxCommand } from './services/autonomousEngine';
+import { understandAndPlanObjective, resolveMissionPrompt } from './services/plannerEngine';
 
 function AgentStationApp() {
   const [missionHistory, setMissionHistory] = useState<SquadMission[]>(() => {
@@ -241,34 +242,97 @@ function AgentStationApp() {
     fetchCi();
     const interval = setInterval(fetchCi, 20000);
 
-    // Initial server missions fetch and merge
+    // Recover server-side missions, including durable research that finished while the browser was closed.
     const loadServerMissions = async () => {
       try {
-        const res = await fetch('/api/missions');
+        const res = await fetch('/api/missions', { cache: 'no-store' });
         const data = await res.json();
-        if (data.success && Array.isArray(data.missions) && data.missions.length > 0) {
-          setMissionHistory((prev) => {
-            const merged = [...data.missions];
-            prev.forEach((p) => {
-              if (!merged.some((m) => m.id === p.id)) {
-                merged.push(p);
-              }
-            });
-            try {
-              localStorage.setItem('agentstation_missions_v1', JSON.stringify(merged));
-            } catch {}
-            return merged;
+        if (!data.success || !Array.isArray(data.missions)) return;
+
+        let serverMissions: SquadMission[] = data.missions.map((item: any) => {
+          const generated = item?.metadata?.generatedMission;
+          return generated && typeof generated === 'object'
+            ? buildMissionFromGenerated(item.id, item.prompt, generated)
+            : item as SquadMission;
+        });
+
+        let latestLocalMissions = missionHistory;
+        try {
+          const saved = JSON.parse(localStorage.getItem('agentstation_missions_v1') || '[]');
+          if (Array.isArray(saved)) latestLocalMissions = saved;
+        } catch {}
+        const candidates = new Map<string, SquadMission>();
+        [...serverMissions, ...latestLocalMissions].forEach((item) => {
+          if (item?.id && item.status === 'running') candidates.set(item.id, item);
+        });
+
+        const recovered = await Promise.all([...candidates.values()].slice(0, 10).map(async (item) => {
+          try {
+            const taskResponse = await fetch(`/api/agents/tasks?missionId=${encodeURIComponent(item.id)}`, { cache: 'no-store' });
+            if (!taskResponse.ok) return null;
+            const taskData = await taskResponse.json();
+            const task = Array.isArray(taskData.tasks)
+              ? taskData.tasks.find((entry: any) =>
+                  (entry.id === (item as any).metadata?.durableTaskId || (entry.agentId === 'researcher' && entry.objective === item.prompt)) &&
+                  (entry.status === 'completed' || entry.status === 'failed')
+                )
+              : undefined;
+            if (!task) return null;
+            if (task.status === 'failed') {
+              return {
+                ...item,
+                status: 'failed',
+                currentStage: 'Background research failed',
+                progressPercent: 0,
+                metadata: { ...((item as any).metadata || {}), durableTaskStatus: 'failed', durableTaskError: task.error || 'Research task failed' },
+              } as SquadMission;
+            }
+            return task.result && typeof task.result === 'object' &&
+              (task.result.businessOverview || task.result.prospects || task.result.revenueOpportunities)
+              ? buildMissionFromGenerated(item.id, item.prompt, task.result)
+              : null;
+          } catch {
+            return null;
+          }
+        }));
+
+        recovered.filter(Boolean).forEach((item) => {
+          const recoveredMission = item as SquadMission;
+          serverMissions = [
+            ...serverMissions.filter((existing) => existing.id !== recoveredMission.id),
+            recoveredMission,
+          ];
+        });
+
+        setMissionHistory((prev) => {
+          const merged = [...serverMissions];
+          prev.forEach((p) => {
+            const index = merged.findIndex((m) => m.id === p.id);
+            if (index < 0) merged.push(p);
+            else if (p.status === 'completed' && merged[index].status !== 'completed') merged[index] = p;
           });
-        }
+          try {
+            localStorage.setItem('agentstation_missions_v1', JSON.stringify(merged));
+          } catch {}
+          return merged;
+        });
+        setMission((current) => {
+          const recoveredCurrent = serverMissions.find((item) => item.id === current.id);
+          return current.status === 'completed' && recoveredCurrent?.status !== 'completed'
+            ? current
+            : recoveredCurrent || current;
+        });
       } catch {
         // Offline fallback
       }
     };
     loadServerMissions();
+    const missionRecoveryInterval = setInterval(loadServerMissions, 10000);
 
     return () => {
       isMounted = false;
       clearInterval(interval);
+      clearInterval(missionRecoveryInterval);
     };
   }, []);
 
@@ -331,11 +395,31 @@ function AgentStationApp() {
 
   // Run autonomous multi-agent squad
   const handleExecutePrompt = async (promptText: string) => {
+    const resolution = resolveMissionPrompt(promptText, mission, missionHistory);
+    if (resolution.requiresSavedMission && !resolution.resumed) {
+      showToast('No saved business mission was found to resume. Enter the full objective instead of a short execution command.');
+      return;
+    }
+    const executionPrompt = resolution.prompt;
+    const resumeTarget = resolution.mission as unknown as SquadMission | undefined;
+    const baseMission = resumeTarget || mission;
+    const proposedPlan = understandAndPlanObjective(executionPrompt);
+    const scopeSummary = resolution.resumed
+      ? `Continuation command "${promptText}" is bound to saved mission:\n${executionPrompt}`
+      : executionPrompt;
+    const approved = window.confirm(
+      `MISSION SCOPE CHECK\n\n${scopeSummary}\n\nAgentStation proposes:\n${proposedPlan.objective.desiredOutcome}\n\nProceed only if this matches your request.`
+    );
+    if (!approved) {
+      showToast('Mission not started. Review or revise the objective before execution.');
+      return;
+    }
+
     setIsHomePromptMode(false);
     executionControlRef.current = 'running';
     setExecutionControl('running');
     setIsExecuting(true);
-    const newMissionId = `mission-${Date.now()}`;
+    const newMissionId = resumeTarget?.id || `mission-${Date.now()}`;
     const nowTime = new Date().toLocaleTimeString();
 
     // Reset agents to working
@@ -351,26 +435,32 @@ function AgentStationApp() {
       role: 'system',
       agentName: 'AgentStation Core',
       type: 'status',
-      message: `Starting multi-agent execution pipeline for: "${promptText}"`,
+      message: resolution.resumed ? `Resuming saved mission: "${executionPrompt}"` : `Preparing mission and checking execution capability for: "${executionPrompt}"`,
     };
 
-    setMission((prev) => ({
-      ...prev,
+    const priorLogs = baseMission.logs || [];
+    const runningMission: SquadMission = {
+      ...baseMission,
       id: newMissionId,
-      prompt: promptText,
+      prompt: executionPrompt,
       status: 'running',
+      currentStage: resolution.resumed ? 'Resuming saved mission — checking execution capability' : baseMission.currentStage,
       progressPercent: 15,
-      logs: [startLog, ...prev.logs],
-    }));
+      logs: [startLog, ...priorLogs],
+    };
+    setMission(runningMission);
+    updateHistoryWithMission(runningMission);
 
     try {
+      // Simulated software-agent hand-offs are disabled for business operations plans.
+      if (proposedPlan.deliverableType !== 'business_operations') {
       // Emit initial Atlas SSE telemetry
       fetch('/api/stream/test-emit', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           agent: 'Atlas (Architect)',
-          thought: `Decomposing objective into modular architecture & subtasks: "${promptText.slice(0, 60)}"`,
+          thought: `Decomposing objective into modular architecture & subtasks: "${executionPrompt.slice(0, 60)}"`,
         }),
       }).catch(() => {});
 
@@ -452,31 +542,33 @@ function AgentStationApp() {
         );
       }, 3600);
 
-      // Trigger autonomous task planner to generate actionable subtasks in database
-      fetch('/api/tasks/plan', {
+      }
+
+      // Persist server-side plans only for workflows supported by the code-generation planner.
+      if (proposedPlan.deliverableType !== 'business_operations') fetch('/api/tasks/plan', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           missionId: newMissionId,
-          prompt: promptText,
+          prompt: executionPrompt,
         }),
       }).catch(() => {});
 
       // Execute mission via autonomous pipeline (attempts server API, falls back gracefully to in-engine synthesizer on error or static hosting)
       const finalMission = await executeAutonomousPipeline({
         missionId: newMissionId,
-        prompt: promptText,
+        prompt: executionPrompt,
         aiProvider,
         ollamaModel,
-        existingFiles: mission?.files,
+        existingFiles: proposedPlan.deliverableType === 'business_operations' ? undefined : baseMission.files,
       });
 
       // A cancelled mission must never be overwritten by a late pipeline result.
       if (executionControlRef.current === 'cancelled') {
         const cancelledMission: SquadMission = {
-          ...mission,
+          ...baseMission,
           id: newMissionId,
-          prompt: promptText,
+          prompt: executionPrompt,
           status: 'cancelled',
           currentStage: 'Mission Cancelled by Operator',
           progressPercent: 0,
@@ -487,7 +579,7 @@ function AgentStationApp() {
             agentName: 'AgentStation Core',
             type: 'status',
             message: 'Mission cancelled by operator. Late execution results were discarded.',
-          }, ...mission.logs],
+          }, ...priorLogs],
         };
         setMission(cancelledMission);
         updateHistoryWithMission(cancelledMission);
@@ -497,7 +589,7 @@ function AgentStationApp() {
       }
 
       // Retain context from previous logs
-      finalMission.logs = [...finalMission.logs, ...mission.logs];
+      finalMission.logs = [...finalMission.logs, ...priorLogs];
 
       // Persist all generated mission files to workspace/ disk (Phase 2 + Phase 3 SSE sync)
       if (Array.isArray(finalMission.files) && finalMission.files.length > 0) {
@@ -520,9 +612,12 @@ function AgentStationApp() {
       }
       setMobileActiveView('workstation'); // Auto-switch on mobile so user sees the live result!
 
-      setAgents((prev) => prev.map((a) => ({ ...a, status: 'completed' })));
+      const isPlanOnly = finalMission.currentStage.startsWith('Plan ready —');
+      setAgents((prev) => prev.map((a) => ({ ...a, status: isPlanOnly ? 'idle' : 'completed' })));
       setActiveAgentRole(undefined);
-      showToast('Squad mission completed! Code, tests, and preview are ready.');
+      showToast(isPlanOnly
+        ? 'Plan prepared only. No research, prospect verification or tests were executed.'
+        : 'Squad task returned. Review execution evidence before treating deliverables as verified.');
     } catch (err: any) {
       console.error('Autonomous squad error:', err);
       const errMsg = err?.message || 'Execution error during multi-agent handoff';

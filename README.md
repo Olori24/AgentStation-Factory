@@ -223,6 +223,26 @@ Security language is intentionally evidence-based. **Hardening does not automati
 
 ---
 
+## ♾️ Persistent workforce runtime
+
+Vercel serverless functions are request-scoped and are not the always-on worker.
+Durable agent tasks are processed by a separate Node.js worker process using
+PostgreSQL-backed task records, atomic task claims, expiring leases, bounded
+retries and crash recovery.
+
+The optional Render worker blueprint is `render.worker.yaml`. It is deliberately
+separate from the default web blueprint because provisioning a persistent worker
+may incur a recurring hosting charge. The worker requires `DATABASE_URL` and
+`AGENTIC_API_KEY`; it fails closed if either is missing. Queued durable agent
+tasks run continuously when `WORKFORCE_WORKER_ENABLED=true`. Recurring autonomous
+goals remain separately opt-in through `AUTONOMY_ENABLED=true` because they can
+generate ongoing model-provider usage.
+
+The worker is designed to recover abandoned task leases after a process crash.
+A successful build or unit test is not evidence of 24/7 operation: production
+readiness requires a deployed worker heartbeat, an offline-browser task test,
+a worker-restart recovery test and sustained runtime observation.
+
 ## 🗄️ Persistence & Runtime
 
 The remediation architecture uses a **PostgreSQL compatibility bridge backed by Neon** for durable AgentStation state, with production configured to fail closed when required persistence configuration is unavailable.
@@ -584,3 +604,13 @@ MIT. See [LICENSE](./LICENSE).
 <sub>Engineered for autonomous AI operations · 2026</sub>
 
 </div>
+
+## Enzonic persistent runtime
+
+AgentStation's Express app is intended to run in Enzonic Deploy **server mode**, not request-scoped functions. It listens on `PORT`; Enzonic detects the long-running Express listener. The existing Business plan is the target runtime so SSE connections and long-running mission requests are not constrained by Vercel's 300-second function lifecycle.
+
+Set these in Enzonic's encrypted environment: `NODE_ENV=production`, `AGENTSTATION_STORAGE=postgres`, `DATABASE_URL`, `AGENTIC_API_KEY` or `GEMINI_API_KEY`, `ENZONIC_CLOUD_MCP_TOKEN`, `SESSION_SECRET`, `ENCRYPTION_KEY`, `WORKFORCE_WORKER_ENABLED=true`, and `AUTONOMY_ENABLED=false`. The durable worker starts inside the persistent server process, checks PostgreSQL before reporting online, and stops gracefully on SIGTERM/SIGINT. Durable tasks use AgentRouter when configured and otherwise fall back to the existing Gemini API key; recurring goals remain disabled so the worker only consumes model usage for queued work. Recurring autonomous goals remain disabled by default.
+
+The manual workflow `.github/workflows/deploy-enzonic-preview.yml` is preview-only and requires a separately scoped `ENZONIC_TOKEN` GitHub Actions secret. The existing Enzonic MCP token is read-only and must not be reused for deployment. No production promotion is configured.
+
+**Budget guardrail:** AgentStation may use at most **$100** of the existing Enzonic grant; **$400 remains reserved for NSOS**. No extra charges, overages, paid add-ons or provisioning are authorized. Deployment remains blocked until the current balance and enforceable spend boundary are verified.

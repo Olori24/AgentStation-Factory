@@ -161,6 +161,7 @@ def test_autonomy_requires_explicit_opt_in_and_durable_production_store():
     server = read("server.ts")
     assert 'process.env.AUTONOMY_ENABLED !== "true"' in autonomy
     assert 'enabled: process.env.AUTONOMY_ENABLED === "true"' in autonomy
-    assert 'if (process.env.AUTONOMY_ENABLED === "true") void autonomy.start();' in server
+    assert 'if (process.env.AUTONOMY_ENABLED === "true" && process.env.WORKFORCE_WORKER_ENABLED !== "true")' in server
+    assert 'if (process.env.WORKFORCE_WORKER_ENABLED === "true" && process.env.VERCEL === "1")' in server
     assert 'error: "Autonomy is disabled"' in server
     assert 'Durable autonomy store unavailable' in autonomy

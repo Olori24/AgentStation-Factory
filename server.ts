@@ -25,6 +25,8 @@ import { getAgentRouterConfigStatus, agentRouterWallet, agentRouterUsage } from 
 import { listObjectiveTemplates, getObjectiveTemplate, instantiateObjectiveTemplate } from "./server/objectiveTemplates";
 import { listSkills, getSkill, resolveSkills } from "./server/skillRegistry";
 import { runMiroFishSimulation } from "./server/simulationProvider";
+import { generateBusinessResearchMission } from "./server/businessResearch";
+import { startWorkforceRuntime, getWorkforceRuntimeStatus } from "./server/workforceRuntime";
 
 dotenv.config();
 
@@ -55,6 +57,7 @@ async function runGit(args: string[], token?: string) {
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
 const httpServer = http.createServer(app);
+let stopWorkforceRuntime: (() => Promise<void>) | undefined;
 if (process.env.VERCEL !== "1") {
   terminalWs.init(httpServer);
 }
@@ -243,9 +246,23 @@ app.use((req, res, next) => {
   next();
 });
 
-app.get("/api/health", (_req, res) => {
-  res.json({
-    status: "ok",
+app.get("/api/health", async (_req, res) => {
+  const workerEnabled = process.env.WORKFORCE_WORKER_ENABLED === "true";
+  if (!workerEnabled) return res.json({ status: "ok", timestamp: new Date().toISOString() });
+  const runtime = getWorkforceRuntimeStatus();
+  const database = await autonomy.status();
+  const heartbeatAt = runtime?.lastSuccessfulCycleAt || null;
+  const staleAfterMs = Math.max(30000, (runtime?.pollMs || 5000) * 3);
+  const heartbeatAgeMs = heartbeatAt ? Date.now() - Date.parse(heartbeatAt) : null;
+  const workerReady = Boolean(runtime?.workerActive && database.durableStore && heartbeatAgeMs !== null && heartbeatAgeMs >= 0 && heartbeatAgeMs <= staleAfterMs && !runtime?.lastCycleError);
+  res.status(workerReady ? 200 : 503).json({
+    status: workerReady ? "ok" : "degraded",
+    workerReady,
+    runtime: runtime ? "active" : "inactive",
+    mode: runtime?.mode || "not-started",
+    durableStore: database.durableStore,
+    heartbeatAt,
+    heartbeatAgeMs,
     timestamp: new Date().toISOString(),
   });
 });
@@ -497,8 +514,7 @@ app.get("/api/github/ci-status", async (_req, res) => {
   try {
     const ciStatus = await fetchLatestCiStatus();
     res.json({ success: true, ciStatus });
-  } catch (err: any) {
-    res.status(500).json({ success: false, error: publicError(500) });
+  } catch (err: any) {    res.status(500).json({ success: false, error: publicError(500) });
   }
 });
 
@@ -747,8 +763,7 @@ app.post("/api/github/push", requireRole(["admin","engineer"]), async (req, res)
       } catch (mergeErr: any) {
         // Attempt merge with -X ours to preserve current changes
         try {
-          await execAsync(
-            `git merge refs/remotes/origin/${targetBranch} -X ours --allow-unrelated-histories --no-edit -m "Merge remote-tracking branch 'origin/${targetBranch}' into ${targetBranch} (resolved with local)"`
+          await execAsync(            `git merge refs/remotes/origin/${targetBranch} -X ours --allow-unrelated-histories --no-edit -m "Merge remote-tracking branch 'origin/${targetBranch}' into ${targetBranch} (resolved with local)"`
           );
           auditSteps.push(`✓ Merged remote-tracking 'origin/${targetBranch}' with local resolution`);
         } catch (secondaryErr: any) {
@@ -997,8 +1012,7 @@ app.post("/api/github/create-pr", requireRole(["admin","engineer"]), async (req,
         success: true,
         createdViaApi: false,
         prUrl: prCompareUrl,
-        message: "Compare view generated.",
-      });
+        message: "Compare view generated.",      });
     }
   } catch (err: any) {
     return res.status(500).json({ success: false, error: publicError(500) });
@@ -1072,10 +1086,149 @@ app.post("/api/terminal/exec", requireRole(["admin","engineer"]), async (req, re
 
 // Run Autonomous Multi-Agent Squad
 app.post("/api/agents/run", requireRole(["admin","engineer"]), async (req, res) => {
-  const { prompt, provider = "gemini", ollamaModel = "llama3" } = req.body || {};
+  const { prompt, provider = "gemini", ollamaModel = "llama3", missionId: requestedMissionId } = req.body || {};
   const ollamaUrl = process.env.OLLAMA_URL || (process.env.NODE_ENV !== "production" ? "http://127.0.0.1:11434" : "");
   if (!prompt || typeof prompt !== "string" || prompt.length > 20000) {
     return res.status(400).json({ error: "Missing or invalid prompt" });
+  }
+
+  const isBusinessOperationsTask =
+    /\b(revenue operations|business development|customer acquisition|lead generation|prospecting|sales pipeline|paying customers|prospect research|outreach campaign)\b/i.test(prompt) &&
+    !/\b(build|create|develop)\b.{0,40}\b(app|software|platform|api|system|dashboard)\b/i.test(prompt);
+  if (process.env.WORKFORCE_WORKER_ENABLED === "true" && process.env.VERCEL === "1") {
+    return res.status(503).json({
+      success: false,
+      code: "PERSISTENT_RUNTIME_REQUIRED",
+      error: "This mission endpoint is running on a serverless instance. Submit missions through the persistent Enzonic runtime.",
+    });
+  }
+
+  if (process.env.WORKFORCE_WORKER_ENABLED === "true") {
+    const user = (req as any).user;
+    const missionId = typeof requestedMissionId === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(requestedMissionId)
+      ? requestedMissionId
+      : `mission-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`;
+    const existing = db.getMissionById(missionId);
+    if (existing && !db.canAccessMission(user, missionId)) {
+      return res.status(403).json({ success: false, error: "Forbidden" });
+    }
+    if (isBusinessOperationsTask && existing?.status === "completed" && existing.metadata?.generatedMission) {
+      return res.json({
+        success: true,
+        provider: "durable-gemini-google-search-grounding",
+        source: "durable_agent_task",
+        cached: true,
+        mission: existing.metadata.generatedMission,
+      });
+    }
+    if (isBusinessOperationsTask && !process.env.GEMINI_API_KEY?.trim()) {
+      return res.status(503).json({
+        success: false,
+        code: "BUSINESS_RESEARCH_PROVIDER_NOT_CONFIGURED",
+        error: "Grounded business research requires GEMINI_API_KEY in the persistent runtime.",
+      });
+    }
+
+    // General missions use a role-based workforce. Business research retains its
+    // Google Search-grounded researcher path; no other mission is routed through it.
+    const workforceTasks = isBusinessOperationsTask
+      ? [{ agentId: "researcher", objective: prompt }]
+      : [
+          { agentId: "researcher", objective: `Research and evidence for this mission. Separate sourced facts from assumptions. Objective: ${prompt}` },
+          { agentId: "architect", objective: `Decompose this mission into an actionable architecture and execution plan. Objective: ${prompt}` },
+          { agentId: "engineer", objective: `Produce the concrete implementation approach or deliverable for this mission. Do not claim code was executed. Objective: ${prompt}` },
+          { agentId: "qa", objective: `Independently review the proposed work, identify risks, acceptance criteria and tests. Do not claim tests ran. Objective: ${prompt}` },
+          { agentId: "documenter", objective: `Prepare a concise handoff report with decisions, deliverables, unresolved items and next actions. Objective: ${prompt}` },
+        ];
+
+    const now = new Date().toISOString();
+    const missionRecord = db.upsertMission({
+      id: missionId,
+      userId: existing?.userId || user.id,
+      organizationId: existing?.organizationId || user.organizationId,
+      title: isBusinessOperationsTask ? "Business Research" : "AI Workforce Mission",
+      prompt,
+      status: "running",
+      currentStage: "Queued for persistent AI workforce execution",
+      progressPercent: 10,
+      files: existing?.files || [],
+      logs: existing?.logs || [],
+      createdAt: existing?.createdAt || now,
+      metadata: {
+        ...(existing?.metadata || {}),
+        durableTaskStatus: "queued",
+        durableExecutionMode: isBusinessOperationsTask ? "grounded_business_research" : "multi_role_workforce",
+      },
+    });
+    try {
+      await db.flush();
+      const durable = await enqueueDurableAgents({ missionId, tasks: workforceTasks });
+      if (!durable) throw new Error("Durable PostgreSQL task queue is unavailable");
+      const taskIds = durable.tasks.map((task) => task.id);
+      const latestMissionRecord = db.getMissionById(missionId) || missionRecord;
+      db.upsertMission({
+        ...latestMissionRecord,
+        metadata: {
+          ...(latestMissionRecord.metadata || {}),
+          durableTaskIds: taskIds,
+          durableTaskId: taskIds[0],
+          durableTaskStatus: durable.tasks.every((task) => task.status === "completed") ? "completed" : "queued",
+        },
+      });
+      await db.flush();
+      return res.status(202).json({
+        success: true,
+        durable: true,
+        queued: durable.tasks.some((task) => task.status !== "completed"),
+        missionId,
+        taskId: taskIds[0],
+        taskIds,
+        status: durable.tasks.every((task) => task.status === "completed") ? "completed" : "queued",
+        workforce: isBusinessOperationsTask ? ["researcher"] : ["researcher", "architect", "engineer", "qa", "documenter"],
+      });
+    } catch (error) {
+      db.upsertMission({
+        ...missionRecord,
+        status: "failed",
+        currentStage: "Durable workforce queue unavailable",
+        progressPercent: 0,
+        metadata: { ...(missionRecord.metadata || {}), durableTaskStatus: "failed", durableTaskError: "Unable to queue workforce tasks" },
+      });
+      await db.flush().catch(() => {});
+      console.error("[WORKFORCE] durable enqueue failed:", error instanceof Error ? error.message : String(error));
+      return res.status(503).json({
+        success: false,
+        code: "DURABLE_WORKFORCE_UNAVAILABLE",
+        error: "The persistent workforce could not accept this mission. No work was marked complete.",
+      });
+    }
+  }
+
+  if (isBusinessOperationsTask) {
+    const researchAI = getGenAI();
+    if (!researchAI) {
+      return res.status(503).json({
+        success: false,
+        code: "BUSINESS_RESEARCH_PROVIDER_NOT_CONFIGURED",
+        error: "Grounded business research requires the server-side GEMINI_API_KEY. No research or prospect verification was performed.",
+      });
+    }
+    try {
+      const researchMission = await generateBusinessResearchMission(researchAI, prompt);
+      return res.json({
+        success: true,
+        provider: "gemini-google-search-grounding",
+        source: "google_search_grounding",
+        mission: researchMission,
+      });
+    } catch (error: any) {
+      const message = typeof error?.message === "string" ? error.message.slice(0, 500) : "Grounded business research failed.";
+      return res.status(422).json({
+        success: false,
+        code: "BUSINESS_RESEARCH_VALIDATION_FAILED",
+        error: message,
+      });
+    }
   }
 
   const ai = getGenAI();
@@ -1236,8 +1389,7 @@ Return a valid JSON object matching EXACTLY this schema:
               stream: false,
             }),
           });
-          clearTimeout(timeout);
-          if (ollamaRes.ok) {
+          clearTimeout(timeout);          if (ollamaRes.ok) {
             const oData: any = await ollamaRes.json();
             if (oData.response) {
               let cleanOllamaText = oData.response.trim();
@@ -1486,8 +1638,7 @@ uvicorn>=0.27.0
 {
   "status": "READY",
   "verified_in_pytest": true,
-  "engine": "${titleWords}"
-}</pre>
+  "engine": "${titleWords}"}</pre>
       </div>
     </div>
   </div>
@@ -1737,7 +1888,6 @@ app.post("/api/missions", requireRole(["admin","engineer"]), (req: any, res) => 
     res.status(500).json({ success: false, error: publicError(500) });
   }
 });
-
 app.delete("/api/missions/:id", requireRole(["admin","engineer"]), (req: any, res) => {
   try {
     const id = String(req.params.id || "").trim();
@@ -1987,7 +2137,6 @@ jobs:
           echo "✓ Fullstack TypeScript build verified" >> $GITHUB_STEP_SUMMARY
           echo "✓ All agent artifacts confirmed production-ready" >> $GITHUB_STEP_SUMMARY
 `;
-
     const workflowFile = path.join(workflowDir, "agentstation-ci.yml");
     await fs.promises.writeFile(workflowFile, workflowContent, "utf8");
 
@@ -2352,6 +2501,32 @@ app.post("/api/objectives/instantiate", requireRole(["admin","engineer","reviewe
   }
 });
 
+app.get("/api/workforce/health", requireRole(["admin","engineer","reviewer"]), async (_req, res) => {
+  const runtime = getWorkforceRuntimeStatus();
+  const database = await autonomy.status();
+  const heartbeatAt = runtime?.lastSuccessfulCycleAt || null;
+  const staleAfterMs = Math.max(30000, (runtime?.pollMs || 5000) * 3);
+  const heartbeatAgeMs = heartbeatAt ? Date.now() - Date.parse(heartbeatAt) : null;
+  const healthy = Boolean(runtime?.workerActive && database.durableStore && heartbeatAgeMs !== null && heartbeatAgeMs >= 0 && heartbeatAgeMs <= staleAfterMs && !runtime?.lastCycleError);
+  res.setHeader("Cache-Control", "no-store");
+  res.status(healthy ? 200 : 503).json({
+    success: healthy,
+    runtime: runtime ? "active" : "inactive",
+    mode: runtime?.mode || "not-started",
+    durableStore: database.durableStore,
+    autonomyEnabled: process.env.AUTONOMY_ENABLED === "true",
+    heartbeatAt,
+    heartbeatAgeMs,
+    staleAfterMs,
+    cycles: runtime?.cycles || 0,
+    claimed: runtime?.claimed || 0,
+    completed: runtime?.completed || 0,
+    failed: runtime?.failed || 0,
+    lastCycleError: runtime?.lastCycleError || null,
+    checkedAt: new Date().toISOString(),
+  });
+});
+
 app.get("/api/agents", requireRole(["admin","engineer","reviewer"]), async (_req, res) => {
   const durable = await listDurableAgents();
   res.json({ success: true, agents: durable || await listAgents() });
@@ -2359,7 +2534,14 @@ app.get("/api/agents", requireRole(["admin","engineer","reviewer"]), async (_req
 
 app.get("/api/agents/tasks", requireRole(["admin","engineer","reviewer"]), async (req, res) => {
   const missionId = typeof req.query.missionId === "string" ? req.query.missionId : undefined;
+  if (missionId) {
+    const mission = db.getMissionById(missionId);
+    if (mission && !db.canAccessMission(req.user, missionId)) {
+      return res.status(404).json({ success: false, error: "Mission not found" });
+    }
+  }
   const durable = await listDurableTasks(missionId);
+  res.setHeader("Cache-Control", "no-store");
   res.json({ success: true, tasks: durable || await listTasks(missionId) });
 });
 
@@ -2802,6 +2984,12 @@ app.post("/api/files/delete", requireRole(["admin","engineer"]), async (req, res
 // Vite middleware setup
 async function startServer() {
   await db.ready();
+  jobQueue.recoverPersistedJobs();
+
+  if (process.env.WORKFORCE_WORKER_ENABLED === "true") {
+    const workforceRuntime = await startWorkforceRuntime();
+    stopWorkforceRuntime = workforceRuntime.stop;
+  }
   if (process.env.NODE_ENV !== "production") {
     const vite = await createViteServer({
       server: {
@@ -2822,10 +3010,31 @@ async function startServer() {
     });
   }
 
-  if (process.env.AUTONOMY_ENABLED === "true") void autonomy.start();
+  if (process.env.AUTONOMY_ENABLED === "true" && process.env.WORKFORCE_WORKER_ENABLED !== "true") {
+    void autonomy.start();
+  }
   httpServer.listen(PORT, "0.0.0.0", () => {
     console.log(`AgentStation fullstack server running on http://0.0.0.0:${PORT}`);
+    console.log("[RUNTIME] persistent Express server ready", {
+      vercel: process.env.VERCEL === "1",
+      workforceWorker: process.env.WORKFORCE_WORKER_ENABLED === "true",
+      autonomyEnabled: process.env.AUTONOMY_ENABLED === "true",
+    });
   });
+
+  const shutdown = (signal: string) => {
+    console.info("[RUNTIME] graceful shutdown requested", signal);
+    void (async () => {
+      await stopWorkforceRuntime?.();
+      await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+      process.exit(0);
+    })().catch((error) => {
+      console.error("[RUNTIME] graceful shutdown failed", error);
+      process.exit(1);
+    });
+  };
+  process.once("SIGTERM", () => shutdown("SIGTERM"));
+  process.once("SIGINT", () => shutdown("SIGINT"));
 }
 
 export { app };

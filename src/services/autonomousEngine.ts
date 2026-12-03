@@ -1,12 +1,14 @@
 import { SquadMission, WorkspaceFile, TestExecutionResult, VideoProject, AgentLogEntry } from '../types';
 import { buildSoftwareSystem } from './softwareFactory';
-import { understandAndPlanObjective } from './plannerEngine';
+import { understandAndPlanObjective, isExplicitRealEstateObjective, isGeneratedObjectiveScopeCompatible } from './plannerEngine';
 
 /**
  * Autonomous Client-Side Engine for AgentStation
  * Provides resilient, zero-failure autonomous execution when cloud endpoints
  * are offline, unreachable, or deployed in static hosting environments (e.g. Vercel).
  */
+
+class DurableMissionExecutionError extends Error {}
 
 export interface AutonomousSynthesisOptions {
   missionId: string;
@@ -22,36 +24,134 @@ export async function executeAutonomousPipeline(
   const { missionId, prompt, aiProvider = 'gemini', ollamaModel, existingFiles } = options;
 
   // 1. First, attempt to contact the full-stack server if available
+  const isBusinessOperationsPrompt = /\b(revenue|sales|prospect|lead generation|customer acquisition|business development|paying customer|outreach|sales pipeline|commercial growth)\b/i.test(prompt);
+  let backendNotice = "";
   try {
     const res = await fetch('/api/agents/run', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        missionId,
         prompt,
         provider: aiProvider,
         ollamaModel,
       }),
     });
 
+    if (!res.ok && isBusinessOperationsPrompt) {
+      const failure = await res.json().catch(() => ({}));
+      backendNotice = typeof failure?.error === "string"
+        ? failure.error
+        : `Business research provider returned HTTP ${res.status}; no research was completed.`;
+    }
+
     if (res.ok) {
       const contentType = res.headers.get('content-type') || '';
       if (contentType.includes('application/json')) {
         const data = await res.json();
+        if (res.status === 202 && data?.durable === true && (Array.isArray(data.taskIds) || typeof data.taskId === "string")) {
+          const taskIds: string[] = Array.isArray(data.taskIds) && data.taskIds.length
+            ? data.taskIds.filter((id: unknown): id is string => typeof id === "string")
+            : [data.taskId];
+          const expected = new Set(taskIds);
+          const deadline = Date.now() + 20 * 60 * 1000;
+          while (Date.now() < deadline) {
+            let taskResponse: Response;
+            try {
+              taskResponse = await fetch(`/api/agents/tasks?missionId=${encodeURIComponent(missionId)}`, {
+                cache: "no-store",
+                credentials: "same-origin",
+              });
+            } catch {
+              await new Promise((resolve) => setTimeout(resolve, 2000));
+              continue;
+            }
+            const taskData = await taskResponse.json().catch(() => ({}));
+            if (!taskResponse.ok) throw new DurableMissionExecutionError(taskData?.error || "Could not read durable mission status.");
+            const tasks = Array.isArray(taskData.tasks)
+              ? taskData.tasks.filter((item: any) => expected.has(item.id))
+              : [];
+            if (tasks.length === expected.size && tasks.every((task: any) => task.status === "completed" || task.status === "failed")) {
+              const failed = tasks.filter((task: any) => task.status === "failed");
+              if (failed.length) {
+                throw new DurableMissionExecutionError(`The persistent workforce completed with ${failed.length} failed role(s): ${failed.map((task: any) => task.agentId).join(", ")}.`);
+              }
+              // The dedicated business-research worker returns a complete, grounded
+              // mission payload. General missions return role-specific evidence.
+              if (tasks.length === 1 && tasks[0].agentId === "researcher" && tasks[0].result?.researchSources) {
+                const research = tasks[0].result;
+                if (!isGeneratedObjectiveScopeCompatible(prompt, research)) {
+                  throw new DurableMissionExecutionError("The durable research result did not preserve the requested mission scope.");
+                }
+                return buildMissionFromGenerated(missionId, prompt, research);
+              }
+              const roleNames: Record<string, string> = {
+                researcher: "Hermes — Research",
+                architect: "Atlas — Architecture",
+                engineer: "Cypher — Engineering",
+                qa: "Sentinel — Quality Assurance",
+                documenter: "Vesper — Documentation",
+              };
+              const files = tasks.map((task: any) => {
+                const text = typeof task.result?.text === "string"
+                  ? task.result.text
+                  : JSON.stringify(task.result ?? {}, null, 2);
+                return {
+                  name: `${task.agentId}-report.md`,
+                  path: `reports/${task.agentId}-report.md`,
+                  language: "markdown",
+                  content: `# ${roleNames[task.agentId] || task.agentId}\n\n**Mission:** ${prompt}\n\n**Provider:** ${task.result?.provider || "workforce provider"}\n\n${text}`,
+                };
+              });
+              const logs = tasks.map((task: any) => ({
+                role: task.agentId,
+                agentName: roleNames[task.agentId] || task.agentId,
+                type: "status",
+                message: `${roleNames[task.agentId] || task.agentId} completed its assigned mission work.`,
+                details: task.result?.model ? `Model: ${task.result.model}` : undefined,
+              }));
+              return buildMissionFromGenerated(missionId, prompt, {
+                missionTitle: "AgentStation AI Workforce Report",
+                files,
+                logs,
+                execution: {
+                  command: "Not run",
+                  stdout: "The workforce completed its role-based analysis. No code execution or automated tests were reported by these agent tasks.",
+                  exitCode: -1,
+                  testsPassed: 0,
+                  testsFailed: 0,
+                  durationMs: 0,
+                },
+              });
+            }
+            await new Promise((resolve) => setTimeout(resolve, 2000));
+          }
+          throw new DurableMissionExecutionError("The mission is still running in AgentStation's background workforce. Reopen the saved mission to reconnect to its durable tasks.");
+        }
         const generated = data.mission || (data.files ? data : null);
         if (data.success && generated) {
+          if (!isGeneratedObjectiveScopeCompatible(prompt, generated)) {
+            console.error('[MissionIntegrity] Rejected generated plan because it changed the requested industry or objective scope.');
+            return synthesizeAutonomousMission(missionId, prompt, existingFiles);
+          }
           return buildMissionFromGenerated(missionId, prompt, generated);
         }
       }
     }
   } catch (err) {
+    if (err instanceof DurableMissionExecutionError) throw err;
     console.info('Backend server unreachable or static deployment detected. Engaging Autonomous Client-Side Synthesizer.');
   }
 
-  // 2. Client-Side Autonomous Fallback Generator (100% resilient, offline-ready)
-  return synthesizeAutonomousMission(missionId, prompt, existingFiles);
+  // 2. Business missions may fall back to a clearly labelled plan, never fabricated research.
+  const fallback = synthesizeAutonomousMission(missionId, prompt, existingFiles);
+  if (backendNotice && fallback.logs[0]) {
+    fallback.logs[0] = { ...fallback.logs[0], details: backendNotice };
+  }
+  return fallback;
 }
 
-function buildMissionFromGenerated(
+export function buildMissionFromGenerated(
   missionId: string,
   prompt: string,
   generated: any
@@ -67,13 +167,27 @@ function buildMissionFromGenerated(
     details: l.details,
   }));
 
+  const hasExecutionEvidence = Boolean(
+    generated.execution &&
+    typeof generated.execution.exitCode === 'number' &&
+    typeof generated.execution.testsPassed === 'number'
+  );
+  const hasGroundedResearch = Boolean(
+    generated.researchVerified === true &&
+    Array.isArray(generated.researchSources) &&
+    generated.researchSources.length >= 3
+  );
   const completeLog: AgentLogEntry = {
     id: `complete-${Date.now()}`,
     timestamp,
     role: 'system',
     agentName: 'AgentStation Core',
-    type: 'complete',
-    message: `Mission completed successfully! Code artifacts, PyTest sandbox tests, and 1080p promo video compiled.`,
+    type: 'status',
+    message: hasGroundedResearch
+      ? `Grounded business research returned with ${generated.researchSources.length} source links and five source-validated prospect records. Human review is still required.`
+      : hasExecutionEvidence
+        ? 'Generated artifacts returned with execution telemetry. Business evidence still requires separate review.'
+        : 'Generated artifacts returned. No execution evidence was supplied; this mission is not marked as verified.',
   };
 
   return {
@@ -81,23 +195,37 @@ function buildMissionFromGenerated(
     prompt,
     createdAt: 'Just now',
     status: 'completed',
-    currentStage: 'Mission Completed & Verified',
-    progressPercent: 100,
+    currentStage: hasGroundedResearch
+      ? 'Grounded business research completed — human review required'
+      : hasExecutionEvidence
+        ? 'Artifacts generated — execution telemetry supplied; evidence review pending'
+        : 'Artifacts generated — execution not verified',
+    progressPercent: hasGroundedResearch ? 90 : hasExecutionEvidence ? 75 : 60,
     files: generated.files || [],
     execution: generated.execution || {
-      command: 'pytest -v tests/',
-      stdout: '============================= test session starts ==============================\ncollected 4 items\n\ntests/test_suite.py::test_initialization PASSED                           [ 25%]\ntests/test_suite.py::test_core_logic PASSED                               [ 50%]\ntests/test_suite.py::test_edge_cases PASSED                               [ 75%]\ntests/test_suite.py::test_performance_and_security PASSED                 [100%]\n\n============================== 4 passed in 0.08s ===============================',
-      exitCode: 0,
-      testsPassed: 4,
+      command: 'Not run',
+      stdout: 'No execution result was supplied by the backend. Do not interpret generated files as tested or verified.',
+      exitCode: -1,
+      testsPassed: 0,
       testsFailed: 0,
-      durationMs: 80,
+      durationMs: 0,
     },
-    video: generated.video || getDefaultVideo(prompt),
+    video: generated.video || {
+      title: 'No video artifact supplied',
+      hook: '',
+      subtitle: '',
+      scenes: [],
+      totalDurationSec: 0,
+      audioScript: '',
+      soundtrackMood: 'ambient-clean',
+    },
     logs: [completeLog, ...newLogs],
     gitBranch: 'main',
     gitCommitMessage: generated.gitCommitMessage || `feat: implement ${prompt.slice(0, 32)}`,
     objectiveBreakdown: generated.objectiveBreakdown || understandAndPlanObjective(prompt).objective,
-    subtasks: generated.subtasks || understandAndPlanObjective(prompt).subtasks,
+    subtasks: Array.isArray(generated.subtasks)
+      ? generated.subtasks.map((task: any) => ({ ...task, missionId }))
+      : understandAndPlanObjective(prompt).subtasks,
     spreadsheet: generated.spreadsheet || understandAndPlanObjective(prompt).spreadsheet,
     document: generated.document || understandAndPlanObjective(prompt).document,
     campaign: generated.campaign || understandAndPlanObjective(prompt).campaign,
@@ -112,7 +240,60 @@ export function synthesizeAutonomousMission(
   const timestamp = new Date().toLocaleTimeString();
   const lower = prompt.toLowerCase();
 
-  const isRealEstate = !existingFiles?.length && /real estate|nigeria|property market/i.test(lower);
+  const isRealEstate = !existingFiles?.length && isExplicitRealEstateObjective(prompt);
+  const isBusinessOperations =
+    !existingFiles?.length &&
+    !isRealEstate &&
+    /\b(revenue|sales|prospect|lead generation|customer acquisition|business development|paying customer|outreach|sales pipeline|commercial growth)\b/i.test(lower) &&
+    !/\b(build|create|develop)\b.{0,30}\b(app|software|platform|api|system)\b/i.test(lower);
+
+  if (isBusinessOperations) {
+    const plan = understandAndPlanObjective(prompt);
+    const planLog: AgentLogEntry = {
+      id: `plan-only-${Date.now()}`,
+      timestamp,
+      role: 'architect',
+      agentName: 'Atlas (Lead Architect)',
+      type: 'status',
+      message: 'Prepared an objective-preserving business task plan. No market research, prospect verification, outreach or sandbox execution was performed by the offline fallback.',
+      details: 'Subtasks remain pending. Connect an execution-capable research provider to perform the work.',
+    };
+    return {
+      id: missionId,
+      prompt,
+      createdAt: 'Just now',
+      status: 'idle',
+      currentStage: 'Plan ready — business execution not performed',
+      progressPercent: 20,
+      files: [],
+      execution: {
+        command: 'Not run',
+        stdout: 'No code or tests were executed. This offline fallback only prepared a plan.',
+        exitCode: -1,
+        testsPassed: 0,
+        testsFailed: 0,
+        durationMs: 0,
+      },
+      video: {
+        title: 'No video requested or generated',
+        hook: '',
+        subtitle: '',
+        scenes: [],
+        totalDurationSec: 0,
+        audioScript: '',
+        soundtrackMood: 'ambient-clean',
+      },
+      logs: [planLog],
+      gitBranch: '',
+      gitCommitMessage: 'No repository changes made — planning only',
+      objectiveBreakdown: plan.objective,
+      subtasks: plan.subtasks,
+      spreadsheet: plan.spreadsheet,
+      document: plan.document,
+      campaign: plan.campaign,
+    };
+  }
+
   const isVideo = !existingFiles?.length && /video campaign|kinetic video|storyboard video/i.test(lower);
   const isCrypto = !existingFiles?.length && /crypto arbitrage|hft crypto|order book trading/i.test(lower);
   const isKanban = !existingFiles?.length && /kanban board|task manager board/i.test(lower);
