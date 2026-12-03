@@ -11,7 +11,7 @@ import { createServer as createViteServer } from "vite";
 import { db } from "./server/db";
 import { authMiddleware, issueSessionToken, requireRole, verifyBootstrapToken, verifyWebhookSignature } from "./server/auth";
 import { streaming } from "./server/streaming";
-import { jobQueue } from "./server/queue";
+import { jobQueue, type JobType } from "./server/queue";
 import { executeSandboxedCommand, isSandboxExecutionEnabled } from "./server/sandbox";
 import { generateMissionBundle, getArtifact, listArtifacts } from "./server/artifacts";
 import { terminalWs } from "./server/terminalWs";
@@ -2130,17 +2130,24 @@ app.get("/api/jobs/:id", requireRole(["admin"]), (req, res) => {
   res.json({ success: true, job });
 });
 
-app.post("/api/jobs/enqueue", requireRole(["admin","engineer"]), (req, res) => {
+app.post("/api/jobs/enqueue", requireRole(["admin","engineer"]), async (req, res) => {
   const { type, payload = {}, missionId } = req.body || {};
-  if (!type) {
-    return res.status(400).json({ success: false, error: "Job type is required" });
+  const allowedJobTypes: JobType[] = ["mission_synthesis", "sandbox_test", "video_render", "github_sync", "autonomous_mission"];
+  if (typeof type !== "string" || !allowedJobTypes.includes(type as JobType)) {
+    return res.status(400).json({ success: false, error: "A supported job type is required" });
   }
-  const job = jobQueue.enqueue(type, payload, { missionId });
-  res.status(202).json({
+  if (missionId !== undefined && (typeof missionId !== "string" || missionId.length > 200)) {
+    return res.status(400).json({ success: false, error: "Invalid missionId" });
+  }
+  const queued = await jobQueue.enqueueUnique(type as JobType, payload, { missionId });
+  return res.status(202).json({
     success: true,
-    jobId: job.id,
-    status: job.status,
-    message: `Job ${job.id} (${type}) enqueued into background worker pool.`,
+    jobId: queued.job.id,
+    status: queued.job.status,
+    deduplicated: queued.deduplicated,
+    message: queued.deduplicated
+      ? `Job for mission ${missionId} is already queued or running.`
+      : `Job ${queued.job.id} (${type}) persisted in the background queue.`,
   });
 });
 
