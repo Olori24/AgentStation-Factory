@@ -78,3 +78,11 @@ def test_autonomous_worker_marks_queue_job_failed_when_mission_fails():
 
     assert 'finalMission.status !== "completed"' in worker
     assert "throw new Error(" in worker
+
+
+def test_postgres_snapshot_writes_are_serialized():
+    source = Path("server/db.ts").read_text(encoding="utf-8")
+    assert "private postgresWriteChain: Promise<void> = Promise.resolve()" in source
+    assert "private enqueuePostgresPersistence(): Promise<void>" in source
+    assert "this.postgresWriteChain.then(() => persistPostgresState(this.data))" in source
+    assert "this.enqueuePostgresPersistence()" in source
