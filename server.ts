@@ -2146,7 +2146,7 @@ app.post("/api/jobs/enqueue", requireRole(["admin","engineer"]), (req, res) => {
 
 jobQueue.registerWorker("autonomous_mission", async (job, updateProgress) => {
   const payload = (job.payload || {}) as any;
-  const missionId = "autonomous-" + job.id;
+  const missionId = String(payload.missionId || ("autonomous-" + job.id));
   const objective = String(payload.objective || "").trim();
   if (!objective) throw new Error("Autonomous objective is empty");
   updateProgress(10, "Autonomy: creating durable mission plan...");
@@ -2480,15 +2480,29 @@ app.post("/api/tasks/execute", requireRole(["admin","engineer"]), async (req, re
       model: typeof options?.model === "string" ? options.model.slice(0, 200) : undefined,
       autoApproveSafeTools: typeof options?.autoApproveSafeTools === "boolean" ? options.autoApproveSafeTools : undefined,
     };
-    // Launch background execution loop
-    AgentOrchestrator.executeMission(missionId, safeOptions).catch(() => {
-      console.error('[API Execute Error]');
-    });
+    // Persist the execution request before returning. Repeated submissions for
+    // the same mission converge on its existing waiting/active queue job.
+    const queued = await jobQueue.enqueueUnique(
+      "autonomous_mission",
+      {
+        missionId,
+        objective: mission.prompt,
+        provider: safeOptions.provider,
+        model: safeOptions.model,
+        autoApproveSafeTools: safeOptions.autoApproveSafeTools,
+      },
+      { missionId }
+    );
 
-    res.json({
+    res.status(202).json({
       success: true,
       missionId,
-      message: 'Autonomous multi-agent execution loop launched.',
+      jobId: queued.job.id,
+      status: queued.job.status,
+      deduplicated: queued.deduplicated,
+      message: queued.deduplicated
+        ? 'An execution for this mission is already queued or running.'
+        : 'Mission execution persisted in the background queue.',
     });
   } catch (err: any) {
     res.status(500).json({ success: false, error: publicError(500) });
