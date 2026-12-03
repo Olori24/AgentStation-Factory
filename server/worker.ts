@@ -10,7 +10,7 @@ async function shutdown(signal: string) {
 
 async function main() {
   runtime = await startWorkforceRuntime();
-  console.info("[WORKFORCE_WORKER] online", runtime.status);
+  console.info("[WORKFORCE_WORKER] online", runtime.getStatus());
 }
 
 process.once("SIGTERM", () => { void shutdown("SIGTERM"); });

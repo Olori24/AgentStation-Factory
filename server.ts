@@ -246,11 +246,26 @@ app.use((req, res, next) => {
   next();
 });
 
-app.get("/api/health", (_req, res) => {
-  res.json({
-    status: "ok",
+app.get("/api/health", async (_req, res) => {
+  const workerEnabled = process.env.WORKFORCE_WORKER_ENABLED === "true";
+  if (!workerEnabled) return res.json({ status: "ok", timestamp: new Date().toISOString() });
+  const runtime = getWorkforceRuntimeStatus();
+  const database = await autonomy.status();
+  const heartbeatAt = runtime?.lastSuccessfulCycleAt || null;
+  const staleAfterMs = Math.max(30000, (runtime?.pollMs || 5000) * 3);
+  const heartbeatAgeMs = heartbeatAt ? Date.now() - Date.parse(heartbeatAt) : null;
+  const workerReady = Boolean(runtime?.workerActive && database.durableStore && heartbeatAgeMs !== null && heartbeatAgeMs >= 0 && heartbeatAgeMs <= staleAfterMs && !runtime?.lastCycleError);
+  res.status(workerReady ? 200 : 503).json({
+    status: workerReady ? "ok" : "degraded",
+    workerReady,
+    runtime: runtime ? "active" : "inactive",
+    mode: runtime?.mode || "not-started",
+    durableStore: database.durableStore,
+    heartbeatAt,
+    heartbeatAgeMs,
     timestamp: new Date().toISOString(),
-  });});
+  });
+});
 
 // Helper to ensure git repo is initialized in sandbox container
 async function ensureGitRepo() {
@@ -2489,7 +2504,10 @@ app.post("/api/objectives/instantiate", requireRole(["admin","engineer","reviewe
 app.get("/api/workforce/health", requireRole(["admin","engineer","reviewer"]), async (_req, res) => {
   const runtime = getWorkforceRuntimeStatus();
   const database = await autonomy.status();
-  const healthy = Boolean(runtime && database.durableStore);
+  const heartbeatAt = runtime?.lastSuccessfulCycleAt || null;
+  const staleAfterMs = Math.max(30000, (runtime?.pollMs || 5000) * 3);
+  const heartbeatAgeMs = heartbeatAt ? Date.now() - Date.parse(heartbeatAt) : null;
+  const healthy = Boolean(runtime?.workerActive && database.durableStore && heartbeatAgeMs !== null && heartbeatAgeMs >= 0 && heartbeatAgeMs <= staleAfterMs && !runtime?.lastCycleError);
   res.setHeader("Cache-Control", "no-store");
   res.status(healthy ? 200 : 503).json({
     success: healthy,
@@ -2497,6 +2515,14 @@ app.get("/api/workforce/health", requireRole(["admin","engineer","reviewer"]), a
     mode: runtime?.mode || "not-started",
     durableStore: database.durableStore,
     autonomyEnabled: process.env.AUTONOMY_ENABLED === "true",
+    heartbeatAt,
+    heartbeatAgeMs,
+    staleAfterMs,
+    cycles: runtime?.cycles || 0,
+    claimed: runtime?.claimed || 0,
+    completed: runtime?.completed || 0,
+    failed: runtime?.failed || 0,
+    lastCycleError: runtime?.lastCycleError || null,
     checkedAt: new Date().toISOString(),
   });
 });

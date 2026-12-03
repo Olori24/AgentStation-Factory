@@ -1,7 +1,8 @@
 import crypto from "crypto";
 import fs from "fs";
 import path from "path";
-import { agentRouterChat, isAgentRouterConfigured } from "./agentRouter";
+import { isAgentRouterConfigured } from "./agentRouter";
+import { workforceChat } from "./workforceProvider";
 import { processDurableAgents } from "./durableMultiAgent";
 
 export type GoalStatus = "active" | "paused" | "completed" | "failed";
@@ -143,7 +144,7 @@ class AutonomyScheduler {
     if (process.env.AUTONOMY_ENABLED !== "true" || process.env.VERCEL === "1" || this.timer) return;
     const status = await this.status();
     if (!status.durableStore) throw new Error("Always-on autonomy requires a reachable PostgreSQL DATABASE_URL");
-    if (!isAgentRouterConfigured()) throw new Error("Always-on autonomy requires AGENTIC_API_KEY");
+    if (!isAgentRouterConfigured() && !process.env.GEMINI_API_KEY?.trim()) throw new Error("Always-on autonomy requires AGENTIC_API_KEY or GEMINI_API_KEY");
     const runTick = async () => {
       if (this.tickInProgress) return;
       this.tickInProgress = true;
@@ -162,9 +163,13 @@ class AutonomyScheduler {
     this.timer = setInterval(() => { void runTick(); }, Math.max(5000, Number(process.env.AUTONOMY_TICK_MS || 15000)));
   }
 
-  stop() {
+  async stop() {
     if (this.timer) clearInterval(this.timer);
     this.timer = undefined;
+    const deadline = Date.now() + 10000;
+    while (this.tickInProgress && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
   }
 
   async status() {
@@ -262,6 +267,15 @@ class AutonomyScheduler {
   }
 
   async triggerGoalNow(id: string) {
+    const db = await getSql();
+    if (db) {
+      const existing = await db`SELECT * FROM autonomy_goals WHERE id=${id} AND status='active'`;
+      if (!existing.length) return undefined;
+      await db`UPDATE autonomy_goals SET next_run_at=now(),updated_at=now() WHERE id=${id} AND status='active'`;
+      await this.tick();
+      const updated = await db`SELECT * FROM autonomy_goals WHERE id=${id}`;
+      return updated.length ? this.row(updated[0]) : undefined;
+    }
     const g = this.goals.find(x => x.id === id);
     if (!g) return undefined;
     await this.local(g);
@@ -341,7 +355,7 @@ class AutonomyScheduler {
     this.runningCount++;
     try {
       const result = await Promise.race([
-        agentRouterChat({
+        workforceChat({
           model: j.payload?.model,
           user: j.payload?.objective,
           system: "You are AgentStation's bounded execution worker. Perform the objective safely and report only work actually completed."
@@ -371,8 +385,8 @@ class AutonomyScheduler {
   private async local(g: AutonomousGoal) {
     this.runningCount++;
     try {
-      if (isAgentRouterConfigured()) {
-        await agentRouterChat({
+      if (isAgentRouterConfigured() || process.env.GEMINI_API_KEY?.trim()) {
+        await workforceChat({
           model: g.model, user: g.objective,
           system: "You are AgentStation's bounded execution worker. Perform the objective safely and report only work actually completed."
         });
