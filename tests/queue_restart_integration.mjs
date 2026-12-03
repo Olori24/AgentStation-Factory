@@ -8,7 +8,6 @@ const repoRoot = process.cwd();
 const tempRoot = mkdtempSync(path.join(tmpdir(), 'agentstation-queue-restart-'));
 const queueUrl = pathToFileURL(path.join(repoRoot, 'server/queue.ts')).href;
 const dbUrl = pathToFileURL(path.join(repoRoot, 'server/db.ts')).href;
-const jobId = 'integration-restart-recovery';
 const baseEnv = {
   ...process.env,
   NODE_ENV: 'test',
@@ -66,7 +65,7 @@ try {
     }));
     const deadline = Date.now() + 12000;
     const poll = setInterval(async () => {
-      const job = jobQueue.getAllJobs(10).find((item) => item.id === ${JSON.stringify(jobId)});
+      const job = jobQueue.getAllJobs(10).find((item) => item.payload?.marker === 'survive-process-restart');
       if (job?.status === 'completed') {
         clearInterval(poll);
         await db.flush();
