@@ -382,7 +382,7 @@ class AutonomyScheduler {
     this.runningCount++;
     try {
       if (isAgentRouterConfigured() || process.env.GEMINI_API_KEY?.trim()) {
-        await agentRouterChat({
+        await workforceChat({
           model: g.model, user: g.objective,
           system: "You are AgentStation's bounded execution worker. Perform the objective safely and report only work actually completed."
         });
