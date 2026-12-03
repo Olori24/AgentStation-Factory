@@ -37,3 +37,22 @@ def test_unique_dispatch_waits_for_recovery_deduplicates_and_flushes():
     assert "deduplicated: true" in method
     assert "await db.flush()" in method
     assert "deduplicated: false" in method
+
+
+def test_all_background_job_types_use_durable_deduplicated_dispatch():
+    source = Path("server.ts").read_text(encoding="utf-8")
+    route = source.split('app.post("/api/jobs/enqueue"', 1)[1].split(
+        'app.get("/api/jobs"', 1
+    )[0]
+
+    for job_type in (
+        "mission_synthesis",
+        "sandbox_test",
+        "video_render",
+        "github_sync",
+        "autonomous_mission",
+    ):
+        assert f'"{job_type}"' in route
+    assert "await jobQueue.enqueueUnique(" in route
+    assert "deduplicated: queued.deduplicated" in route
+    assert "jobQueue.enqueue(type, payload, { missionId })" not in route
