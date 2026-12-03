@@ -37,7 +37,6 @@ class BackgroundJobQueue extends EventEmitter {
   private isProcessing = false;
   private concurrency = 2;
   private activeCount = 0;
-  private tickInFlight: Promise<void> | null = null;
   private readonly readyPromise: Promise<void>;
   private readonly leaseMs = Number(process.env.JOB_LEASE_MS || 120000);
 
@@ -148,19 +147,6 @@ class BackgroundJobQueue extends EventEmitter {
   }
 
   private async tick() {
-    if (this.tickInFlight) return this.tickInFlight;
-    const current = this.tickWork();
-    this.tickInFlight = current;
-    try {
-      await current;
-    } catch (err) {
-      console.error('[Queue] Tick failed:', err instanceof Error ? err.message : 'unknown error');
-    } finally {
-      if (this.tickInFlight === current) this.tickInFlight = null;
-    }
-  }
-
-  private async tickWork() {
     await this.readyPromise;
     this.recoverExpiredLeases();
     await db.flush();
