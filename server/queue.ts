@@ -37,16 +37,24 @@ class BackgroundJobQueue extends EventEmitter {
   private isProcessing = false;
   private concurrency = 2;
   private activeCount = 0;
+  private readonly readyPromise: Promise<void>;
   private readonly leaseMs = Number(process.env.JOB_LEASE_MS || 120000);
 
   constructor() {
     super();
-    this.recoverPersistedJobs();
+    // Database initialization is asynchronous. Recover only after its snapshot
+    // has loaded, otherwise a restart can silently miss every persisted job.
+    this.readyPromise = this.initialize();
     // Vercel functions are request-scoped; do not keep a perpetual event-loop
     // worker alive there. Hosted jobs are triggered explicitly by the API.
     if (process.env.VERCEL !== "1") {
-      setInterval(() => this.tick(), 1000);
+      setInterval(() => void this.tick(), 1000);
     }
+  }
+
+  private async initialize(): Promise<void> {
+    await db.ready();
+    this.recoverPersistedJobs();
   }
 
   public registerWorker<T, R>(type: JobType, handler: JobWorkerHandler<T, R>) {
@@ -71,7 +79,7 @@ class BackgroundJobQueue extends EventEmitter {
     streaming.streamJobProgress(job.id, 0, 'waiting', `Job enqueued (${type})`);
 
     // Trigger tick immediately
-    setImmediate(() => this.tick());
+    void this.readyPromise.then(() => this.tick()).catch((err) => console.error('[Queue] Initialization failed:', err));
     return job;
   }
 
@@ -80,17 +88,39 @@ class BackgroundJobQueue extends EventEmitter {
     for (const record of persisted) {
       if (record.status !== 'waiting' && record.status !== 'active') continue;
       const payload = record.payload || {};
-      const stale = record.status === 'active' && record.leaseExpiresAt && Date.parse(record.leaseExpiresAt) < Date.now();
+      const stale = record.status === 'active' && (!record.leaseExpiresAt || Date.parse(record.leaseExpiresAt) <= Date.now());
       const job: EnqueuedJob = {
         id: record.id, type: record.type, missionId: record.missionId, payload,
-        status: stale ? 'waiting' : record.status, progress: record.progress,
+        status: stale ? (record.attempt >= record.maxAttempts ? 'failed' : 'waiting') : record.status, progress: record.progress,
         attempt: record.attempt, maxAttempts: record.maxAttempts, createdAt: record.createdAt,
-        startedAt: stale ? undefined : record.startedAt, result: record.result, error: stale ? 'Recovered after worker lease expiry' : record.error,
-        finishedAt: record.finishedAt, leaseId: stale ? undefined : record.leaseId, leaseExpiresAt: stale ? undefined : record.leaseExpiresAt,
+        startedAt: stale ? undefined : record.startedAt, result: record.result, error: stale ? (record.attempt >= record.maxAttempts ? 'Worker lease expired; retry limit exhausted' : 'Recovered after worker lease expiry') : record.error,
+        finishedAt: stale && record.attempt >= record.maxAttempts ? new Date().toISOString() : record.finishedAt, leaseId: stale ? undefined : record.leaseId, leaseExpiresAt: stale ? undefined : record.leaseExpiresAt,
       };
       this.queue.push(job);
     }
-    if (this.queue.length) setImmediate(() => this.tick());
+    if (this.queue.length) setImmediate(() => void this.tick());
+  }
+
+  private recoverExpiredLeases() {
+    const now = Date.now();
+    for (const job of this.queue) {
+      if (job.status !== 'active' || !job.leaseExpiresAt) continue;
+      if (Date.parse(job.leaseExpiresAt) > now) continue;
+      job.leaseId = undefined;
+      job.leaseExpiresAt = undefined;
+      job.startedAt = undefined;
+      if (job.attempt >= job.maxAttempts) {
+        job.status = 'failed';
+        job.finishedAt = new Date().toISOString();
+        job.error = 'Worker lease expired; retry limit exhausted';
+        streaming.streamJobProgress(job.id, job.progress, 'failed', job.error);
+      } else {
+        job.status = 'waiting';
+        job.error = 'Recovered after worker lease expiry; retrying';
+        streaming.streamJobProgress(job.id, job.progress, 'waiting', job.error);
+      }
+      this.syncDb(job);
+    }
   }
 
   public getJob(id: string): EnqueuedJob | undefined {
@@ -117,26 +147,38 @@ class BackgroundJobQueue extends EventEmitter {
   }
 
   private async tick() {
+    await this.readyPromise;
+    this.recoverExpiredLeases();
+    await db.flush();
     if (this.activeCount >= this.concurrency) return;
 
     const nextJob = this.queue.find((j) => j.status === 'waiting');
     if (!nextJob) return;
 
     const worker = this.workers.get(nextJob.type);
-    if (!worker) {
-      nextJob.status = 'failed';
-      nextJob.error = `No worker registered for job type: ${nextJob.type}`;
-      this.syncDb(nextJob);
-      return;
-    }
+    // Worker modules may register after queue initialization; leave the job
+    // waiting rather than permanently failing it during startup ordering.
+    if (!worker) return;
 
     this.activeCount++;
     nextJob.status = 'active';
     nextJob.attempt++;
     nextJob.leaseId = crypto.randomUUID();
+    const claimedLeaseId = nextJob.leaseId;
     nextJob.leaseExpiresAt = new Date(Date.now() + this.leaseMs).toISOString();
     nextJob.startedAt = new Date().toISOString();
     this.syncDb(nextJob);
+    try {
+      await db.flush();
+    } catch (err) {
+      nextJob.status = 'waiting';
+      nextJob.leaseId = undefined;
+      nextJob.leaseExpiresAt = undefined;
+      this.activeCount--;
+      this.syncDb(nextJob);
+      console.error('[Queue] Could not persist job claim; execution deferred:', err instanceof Error ? err.message : 'unknown error');
+      return;
+    }
     streaming.streamJobProgress(nextJob.id, 5, 'active', `Job processing started (attempt ${nextJob.attempt})`);
 
     const updateProgress = (pct: number, msg?: string) => {
@@ -149,19 +191,23 @@ class BackgroundJobQueue extends EventEmitter {
       if (nextJob.status !== 'active' || !nextJob.leaseId) return;
       nextJob.leaseExpiresAt = new Date(Date.now() + this.leaseMs).toISOString();
       this.syncDb(nextJob);
+      void db.flush().catch((err) => console.error('[Queue] Lease renewal persistence failed:', err instanceof Error ? err.message : 'unknown error'));
     }, Math.max(5000, Math.floor(this.leaseMs / 3)));
 
     try {
       const result = await worker(nextJob, updateProgress);
+      if (nextJob.leaseId !== claimedLeaseId || nextJob.status !== 'active') return;
       nextJob.status = 'completed';
       nextJob.progress = 100;
       nextJob.leaseExpiresAt = undefined;
       nextJob.result = result;
       nextJob.finishedAt = new Date().toISOString();
       this.syncDb(nextJob);
+      await db.flush();
       streaming.streamJobProgress(nextJob.id, 100, 'completed', 'Job completed successfully');
       this.emit('completed', nextJob);
     } catch (err: any) {
+      if (nextJob.leaseId !== claimedLeaseId || nextJob.status !== 'active') return;
       if (nextJob.attempt < nextJob.maxAttempts) {
         nextJob.status = 'waiting';
         nextJob.leaseId = undefined;
@@ -177,6 +223,7 @@ class BackgroundJobQueue extends EventEmitter {
         streaming.streamJobProgress(nextJob.id, nextJob.progress, 'failed', nextJob.error);
       }
       this.syncDb(nextJob);
+      await db.flush();
       this.emit('failed', nextJob);
     } finally {
       clearInterval(leaseHeartbeat);

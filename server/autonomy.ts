@@ -40,6 +40,7 @@ class AutonomyScheduler {
   private goals: AutonomousGoal[] = [];
   private timer?: NodeJS.Timeout;
   private runningCount = 0;
+  private tickInFlight: Promise<void> | null = null;
   private lastTickAt: string | null = null;
   private lastTickError: string | null = null;
 
@@ -282,6 +283,19 @@ class AutonomyScheduler {
   }
 
   private async tick() {
+    // All scheduler entry points (interval, startup, and manual trigger) share
+    // one in-flight tick so slow work cannot overlap or double-dispatch goals.
+    if (this.tickInFlight) return this.tickInFlight;
+    const current = this.tickWork();
+    this.tickInFlight = current;
+    try {
+      await current;
+    } finally {
+      if (this.tickInFlight === current) this.tickInFlight = null;
+    }
+  }
+
+  private async tickWork() {
     const db = await getSql();
     if (!db) {
       if (process.env.NODE_ENV === "production") {
@@ -332,7 +346,7 @@ class AutonomyScheduler {
     const lease = crypto.randomUUID();
     const claimed = await db`UPDATE autonomy_jobs
       SET status='active',attempt=attempt+1,lease_id=${lease},
-          lease_expires_at=now()+(${Math.ceil(TIMEOUT_MS / 1000)} || ' seconds')::interval,started_at=now()
+          lease_expires_at=now()+(${Math.ceil((TIMEOUT_MS + 15000) / 1000)} || ' seconds')::interval,started_at=now()
       WHERE id=${jobId} AND status='waiting' RETURNING *`;
     if (!claimed.length) return;
     const j = claimed[0];
