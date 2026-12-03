@@ -4,6 +4,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
+import { setTimeout as delay } from 'node:timers/promises';
 
 const repoRoot = process.cwd();
 const tsxLoader = createRequire(import.meta.url).resolve('tsx');
@@ -13,9 +14,9 @@ const dbUrl = pathToFileURL(path.join(repoRoot, 'server/db.ts')).href;
 const baseEnv = {
   ...process.env,
   NODE_ENV: 'test',
-  AGENTSTATION_STORAGE: 'json',
+  AGENTSTATION_STORAGE: process.env.AGENTSTATION_STORAGE || 'json',
   VERCEL: '0',
-  JOB_LEASE_MS: '250',
+  JOB_LEASE_MS: '300',
 };
 
 function runChild(label, source, timeout = 15000) {
@@ -55,6 +56,9 @@ try {
       }
     }, 10);
   `);
+
+  // Ensure the persisted lease has actually expired before the recovery process starts.
+  await delay(400);
 
   // A fresh process loads the persisted snapshot, expires the dead worker lease,
   // retries the job, and records a durable completion.

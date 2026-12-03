@@ -296,6 +296,14 @@ class RelationalDatabase {
   };
   private isLoaded = false;
   private saveTimeout: NodeJS.Timeout | null = null;
+  // Serialize snapshot writes so overlapping flushes cannot commit out of order.
+  private postgresWriteChain: Promise<void> = Promise.resolve();
+
+  private enqueuePostgresPersistence(): Promise<void> {
+    const write = this.postgresWriteChain.then(() => persistPostgresState(this.data));
+    this.postgresWriteChain = write.catch(() => undefined);
+    return write;
+  }
 
   constructor() {
     if (process.env.NODE_ENV === 'production' && STORAGE_BACKEND !== 'postgres') {
@@ -354,7 +362,7 @@ class RelationalDatabase {
 
   public saveImmediately() {
     if (STORAGE_BACKEND === 'postgres') {
-      void persistPostgresState(this.data).catch((err) => console.error('[DB] PostgreSQL persistence failed:', err instanceof Error ? err.message : 'unknown error'));
+      void this.enqueuePostgresPersistence().catch((err) => console.error('[DB] PostgreSQL persistence failed:', err instanceof Error ? err.message : 'unknown error'));
       return;
     }
     try {
@@ -382,7 +390,7 @@ class RelationalDatabase {
   public async flush(): Promise<void> {
     if (postgresLoadPromise) await postgresLoadPromise;
     if (STORAGE_BACKEND === 'postgres') {
-      await persistPostgresState(this.data);
+      await this.enqueuePostgresPersistence();
       return;
     }
     this.saveImmediately();

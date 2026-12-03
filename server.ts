@@ -11,7 +11,7 @@ import { createServer as createViteServer } from "vite";
 import { db } from "./server/db";
 import { authMiddleware, issueSessionToken, requireRole, verifyBootstrapToken, verifyWebhookSignature } from "./server/auth";
 import { streaming } from "./server/streaming";
-import { jobQueue } from "./server/queue";
+import { jobQueue, type JobType } from "./server/queue";
 import { executeSandboxedCommand, isSandboxExecutionEnabled } from "./server/sandbox";
 import { generateMissionBundle, getArtifact, listArtifacts } from "./server/artifacts";
 import { terminalWs } from "./server/terminalWs";
@@ -2130,31 +2130,57 @@ app.get("/api/jobs/:id", requireRole(["admin"]), (req, res) => {
   res.json({ success: true, job });
 });
 
-app.post("/api/jobs/enqueue", requireRole(["admin","engineer"]), (req, res) => {
+app.post("/api/jobs/enqueue", requireRole(["admin","engineer"]), async (req, res) => {
   const { type, payload = {}, missionId } = req.body || {};
-  if (!type) {
-    return res.status(400).json({ success: false, error: "Job type is required" });
+  const allowedJobTypes: JobType[] = ["mission_synthesis", "sandbox_test", "video_render", "github_sync", "autonomous_mission"];
+  if (typeof type !== "string" || !allowedJobTypes.includes(type as JobType)) {
+    return res.status(400).json({ success: false, error: "A supported job type is required" });
   }
-  const job = jobQueue.enqueue(type, payload, { missionId });
-  res.status(202).json({
-    success: true,
-    jobId: job.id,
-    status: job.status,
-    message: `Job ${job.id} (${type}) enqueued into background worker pool.`,
-  });
+  if (missionId !== undefined && (typeof missionId !== "string" || missionId.length > 200)) {
+    return res.status(400).json({ success: false, error: "Invalid missionId" });
+  }
+  try {
+    const queued = await jobQueue.enqueueUnique(type as JobType, payload, { missionId });
+    return res.status(202).json({
+      success: true,
+      jobId: queued.job.id,
+      status: queued.job.status,
+      deduplicated: queued.deduplicated,
+      message: queued.deduplicated
+        ? `Job for mission ${missionId} is already queued or running.`
+        : `Job ${queued.job.id} (${type}) persisted in the background queue.`,
+    });
+  } catch (error) {
+    console.error("[Jobs API] Durable enqueue failed:", error instanceof Error ? error.message : "unknown error");
+    return res.status(503).json({ success: false, error: "Job queue is temporarily unavailable" });
+  }
 });
 
 jobQueue.registerWorker("autonomous_mission", async (job, updateProgress) => {
   const payload = (job.payload || {}) as any;
-  const missionId = "autonomous-" + job.id;
+  const missionId = String(payload.missionId || ("autonomous-" + job.id));
   const objective = String(payload.objective || "").trim();
   if (!objective) throw new Error("Autonomous objective is empty");
-  updateProgress(10, "Autonomy: creating durable mission plan...");
-  db.upsertMission({ id: missionId, prompt: objective, status: "running", currentStage: "Autonomous Scheduler", progressPercent: 10, files: [], logs: [], createdAt: new Date().toISOString(), gitBranch: "main", gitCommitMessage: "autonomous: " + objective.slice(0, 60) });
-  updateProgress(30, "Atlas: planning autonomous mission...");
-  await AgentOrchestrator.planMission(missionId, objective);
+  const existingMission = db.getMissionById(missionId);
+  if (existingMission) {
+    // Preserve the persisted mission record and its execution history on retries.
+    db.upsertMission({ ...existingMission, status: "running", updatedAt: new Date().toISOString() });
+  } else {
+    db.upsertMission({ id: missionId, prompt: objective, status: "running", currentStage: "Autonomous Scheduler", progressPercent: 10, files: [], logs: [], createdAt: new Date().toISOString(), gitBranch: "main", gitCommitMessage: "autonomous: " + objective.slice(0, 60) });
+  }
+  const existingSubtasks = db.getSubtasks(missionId);
+  if (existingSubtasks.length === 0) {
+    updateProgress(30, "Atlas: planning autonomous mission...");
+    await AgentOrchestrator.planMission(missionId, objective);
+  } else {
+    updateProgress(30, "Atlas: resuming persisted mission plan...");
+  }
   updateProgress(50, "Squad: executing mission...");
   await AgentOrchestrator.executeMission(missionId, { autoApproveSafeTools: payload.autoApproveSafeTools !== false, provider: payload.provider || "gemini", model: payload.model });
+  const finalMission = db.getMissionById(missionId);
+  if (!finalMission || finalMission.status !== "completed") {
+    throw new Error(`Mission execution ended with status: ${finalMission?.status || "missing"}`);
+  }
   updateProgress(100, "Autonomous mission completed.");
   return { missionId, goalId: payload.goalId };
 });
@@ -2480,15 +2506,29 @@ app.post("/api/tasks/execute", requireRole(["admin","engineer"]), async (req, re
       model: typeof options?.model === "string" ? options.model.slice(0, 200) : undefined,
       autoApproveSafeTools: typeof options?.autoApproveSafeTools === "boolean" ? options.autoApproveSafeTools : undefined,
     };
-    // Launch background execution loop
-    AgentOrchestrator.executeMission(missionId, safeOptions).catch(() => {
-      console.error('[API Execute Error]');
-    });
+    // Persist the execution request before returning. Repeated submissions for
+    // the same mission converge on its existing waiting/active queue job.
+    const queued = await jobQueue.enqueueUnique(
+      "autonomous_mission",
+      {
+        missionId,
+        objective: mission.prompt,
+        provider: safeOptions.provider,
+        model: safeOptions.model,
+        autoApproveSafeTools: safeOptions.autoApproveSafeTools,
+      },
+      { missionId }
+    );
 
-    res.json({
+    res.status(202).json({
       success: true,
       missionId,
-      message: 'Autonomous multi-agent execution loop launched.',
+      jobId: queued.job.id,
+      status: queued.job.status,
+      deduplicated: queued.deduplicated,
+      message: queued.deduplicated
+        ? 'An execution for this mission is already queued or running.'
+        : 'Mission execution persisted in the background queue.',
     });
   } catch (err: any) {
     res.status(500).json({ success: false, error: publicError(500) });
