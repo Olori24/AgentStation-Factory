@@ -115,7 +115,7 @@ export async function startWorkforceRuntime(): Promise<WorkforceRuntimeHandle> {
       if (stopping) return;
       stopping = true;
       if (poller) clearInterval(poller);
-      autonomy.stop();
+      await autonomy.stop();
       const deadline = Date.now() + 10000;
       while (cycleInProgress && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 100));
       if (activeRuntime === handle) activeRuntime = null;
