@@ -2139,16 +2139,21 @@ app.post("/api/jobs/enqueue", requireRole(["admin","engineer"]), async (req, res
   if (missionId !== undefined && (typeof missionId !== "string" || missionId.length > 200)) {
     return res.status(400).json({ success: false, error: "Invalid missionId" });
   }
-  const queued = await jobQueue.enqueueUnique(type as JobType, payload, { missionId });
-  return res.status(202).json({
-    success: true,
-    jobId: queued.job.id,
-    status: queued.job.status,
-    deduplicated: queued.deduplicated,
-    message: queued.deduplicated
-      ? `Job for mission ${missionId} is already queued or running.`
-      : `Job ${queued.job.id} (${type}) persisted in the background queue.`,
-  });
+  try {
+    const queued = await jobQueue.enqueueUnique(type as JobType, payload, { missionId });
+    return res.status(202).json({
+      success: true,
+      jobId: queued.job.id,
+      status: queued.job.status,
+      deduplicated: queued.deduplicated,
+      message: queued.deduplicated
+        ? `Job for mission ${missionId} is already queued or running.`
+        : `Job ${queued.job.id} (${type}) persisted in the background queue.`,
+    });
+  } catch (error) {
+    console.error("[Jobs API] Durable enqueue failed:", error instanceof Error ? error.message : "unknown error");
+    return res.status(503).json({ success: false, error: "Job queue is temporarily unavailable" });
+  }
 });
 
 jobQueue.registerWorker("autonomous_mission", async (job, updateProgress) => {
