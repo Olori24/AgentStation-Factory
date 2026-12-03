@@ -89,10 +89,11 @@ class BackgroundJobQueue extends EventEmitter {
    */
   public async enqueueUnique<T>(type: JobType, payload: T, options?: JobOptions): Promise<{ job: EnqueuedJob<T>; deduplicated: boolean }> {
     await this.readyPromise;
-    if (options?.missionId) {
+    const missionId = options?.missionId;
+    if (missionId) {
       const existing = this.queue.find((job) =>
         job.type === type &&
-        job.missionId === options.missionId &&
+        job.missionId === missionId &&
         (job.status === 'waiting' || job.status === 'active')
       );
       if (existing) return { job: existing as EnqueuedJob<T>, deduplicated: true };
