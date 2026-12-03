@@ -50,3 +50,13 @@ The existing Neon database must already contain the migrations required by this 
 7. Observe continuous heartbeat and no unhandled errors for at least 30 minutes.
 
 Do not enable recurring autonomous goals or external publishing until the acceptance checks pass and per-agent model/API spend limits are configured.
+
+## Runtime smoke test
+
+After the encrypted variables are configured and the preview is deployed:
+
+```bash
+curl --fail-with-body --silent --show-error "$APP_URL/api/health"
+```
+
+Expected response includes `"workerReady": true`, `"runtime": "active"`, `"durableStore": true` and a recent `heartbeatAt`. A plain HTTP 200 without these fields is not proof of a running worker.
