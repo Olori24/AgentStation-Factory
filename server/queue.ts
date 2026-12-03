@@ -83,6 +83,23 @@ class BackgroundJobQueue extends EventEmitter {
     return job;
   }
 
+  /**
+   * Await startup recovery before deduplicating a mission dispatch. This makes
+   * repeated submissions converge on the same waiting/active durable job.
+   */
+  public async enqueueUnique<T>(type: JobType, payload: T, options?: JobOptions): Promise<{ job: EnqueuedJob<T>; deduplicated: boolean }> {
+    await this.readyPromise;
+    if (options?.missionId) {
+      const existing = this.queue.find((job) =>
+        job.type === type &&
+        job.missionId === options.missionId &&
+        (job.status === 'waiting' || job.status === 'active')
+      );
+      if (existing) return { job: existing as EnqueuedJob<T>, deduplicated: true };
+    }
+    return { job: this.enqueue(type, payload, options), deduplicated: false };
+  }
+
   private recoverPersistedJobs() {
     const persisted = db.getJobs(500);
     for (const record of persisted) {
