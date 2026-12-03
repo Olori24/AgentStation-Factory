@@ -56,3 +56,25 @@ def test_all_background_job_types_use_durable_deduplicated_dispatch():
     assert "await jobQueue.enqueueUnique(" in route
     assert "deduplicated: queued.deduplicated" in route
     assert "jobQueue.enqueue(type, payload, { missionId })" not in route
+
+
+def test_autonomous_worker_preserves_plan_and_mission_state_on_retry():
+    source = Path("server.ts").read_text(encoding="utf-8")
+    worker = source.split('jobQueue.registerWorker("autonomous_mission"', 1)[1].split(
+        '// ==========================================\\n// Phase 4', 1
+    )[0]
+
+    assert "const existingMission = db.getMissionById(missionId)" in worker
+    assert "const existingSubtasks = db.getSubtasks(missionId)" in worker
+    assert "if (existingSubtasks.length === 0)" in worker
+    assert "resuming persisted mission plan" in worker
+
+
+def test_autonomous_worker_marks_queue_job_failed_when_mission_fails():
+    source = Path("server.ts").read_text(encoding="utf-8")
+    worker = source.split('jobQueue.registerWorker("autonomous_mission"', 1)[1].split(
+        '// ==========================================\\n// Phase 4', 1
+    )[0]
+
+    assert 'finalMission.status !== "completed"' in worker
+    assert "throw new Error(" in worker
