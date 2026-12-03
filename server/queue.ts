@@ -161,6 +161,7 @@ class BackgroundJobQueue extends EventEmitter {
   private async tickWork() {
     await this.readyPromise;
     this.recoverExpiredLeases();
+    await db.flush();
     if (this.activeCount >= this.concurrency) return;
 
     const nextJob = this.queue.find((j) => j.status === 'waiting');
@@ -195,6 +196,7 @@ class BackgroundJobQueue extends EventEmitter {
       if (nextJob.status !== 'active' || !nextJob.leaseId) return;
       nextJob.leaseExpiresAt = new Date(Date.now() + this.leaseMs).toISOString();
       this.syncDb(nextJob);
+      void db.flush().catch((err) => console.error('[Queue] Lease renewal persistence failed:', err instanceof Error ? err.message : 'unknown error'));
     }, Math.max(5000, Math.floor(this.leaseMs / 3)));
 
     try {
