@@ -40,6 +40,7 @@ class AutonomyScheduler {
   private goals: AutonomousGoal[] = [];
   private timer?: NodeJS.Timeout;
   private runningCount = 0;
+  private tickInProgress = false;
   private lastTickAt: string | null = null;
   private lastTickError: string | null = null;
 
@@ -141,12 +142,16 @@ class AutonomyScheduler {
   async start() {
     if (process.env.AUTONOMY_ENABLED !== "true" || process.env.VERCEL === "1" || this.timer) return;
     const runTick = async () => {
+      if (this.tickInProgress) return;
+      this.tickInProgress = true;
       try {
         await this.tick();
         this.lastTickAt = new Date().toISOString();
         this.lastTickError = null;
       } catch (e) {
         this.lastTickError = (e as Error).message;
+      } finally {
+        this.tickInProgress = false;
       }
     };
     await runTick();
@@ -171,6 +176,7 @@ class AutonomyScheduler {
       totalGoals: goals.length,
       activeGoals: goals.filter(g => g.status === "active").length,
       runningJobs: this.runningCount,
+      tickInProgress: this.tickInProgress,
       maxConcurrency: MAX_CONCURRENCY,
       heartbeatAt: this.lastTickAt
     };
@@ -254,6 +260,10 @@ class AutonomyScheduler {
     if (process.env.AUTONOMY_ENABLED !== "true") {
       throw new Error("Autonomy is disabled");
     }
+    if (this.tickInProgress) {
+      throw new Error("Autonomy tick already in progress");
+    }
+    this.tickInProgress = true;
     try {
       await this.tick();
       this.lastTickAt = new Date().toISOString();
@@ -261,6 +271,8 @@ class AutonomyScheduler {
     } catch (e) {
       this.lastTickError = (e as Error).message;
       throw e;
+    } finally {
+      this.tickInProgress = false;
     }
     return this.status();
   }
