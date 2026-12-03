@@ -27,3 +27,10 @@ def test_queue_persists_claim_and_lease_recovery_before_execution():
     assert "this.recoverExpiredLeases()" in tick_work
     assert "await db.flush()" in tick_work
     assert "Lease renewal persistence failed" in source
+
+def test_startup_treats_missing_or_expired_leases_as_recoverable():
+    source = Path("server/queue.ts").read_text(encoding="utf-8")
+    recovery = source.split("  private recoverPersistedJobs()", 1)[1].split("\n  private recoverExpiredLeases()", 1)[0]
+    assert "(!record.leaseExpiresAt || Date.parse(record.leaseExpiresAt) <= Date.now())" in recovery
+    assert "record.attempt >= record.maxAttempts ? 'failed' : 'waiting'" in recovery
+    assert "No worker registered for job type" not in source
