@@ -2161,12 +2161,26 @@ jobQueue.registerWorker("autonomous_mission", async (job, updateProgress) => {
   const missionId = String(payload.missionId || ("autonomous-" + job.id));
   const objective = String(payload.objective || "").trim();
   if (!objective) throw new Error("Autonomous objective is empty");
-  updateProgress(10, "Autonomy: creating durable mission plan...");
-  db.upsertMission({ id: missionId, prompt: objective, status: "running", currentStage: "Autonomous Scheduler", progressPercent: 10, files: [], logs: [], createdAt: new Date().toISOString(), gitBranch: "main", gitCommitMessage: "autonomous: " + objective.slice(0, 60) });
-  updateProgress(30, "Atlas: planning autonomous mission...");
-  await AgentOrchestrator.planMission(missionId, objective);
+  const existingMission = db.getMissionById(missionId);
+  if (existingMission) {
+    // Preserve the persisted mission record and its execution history on retries.
+    db.upsertMission({ ...existingMission, status: "running", updatedAt: new Date().toISOString() });
+  } else {
+    db.upsertMission({ id: missionId, prompt: objective, status: "running", currentStage: "Autonomous Scheduler", progressPercent: 10, files: [], logs: [], createdAt: new Date().toISOString(), gitBranch: "main", gitCommitMessage: "autonomous: " + objective.slice(0, 60) });
+  }
+  const existingSubtasks = db.getSubtasks(missionId);
+  if (existingSubtasks.length === 0) {
+    updateProgress(30, "Atlas: planning autonomous mission...");
+    await AgentOrchestrator.planMission(missionId, objective);
+  } else {
+    updateProgress(30, "Atlas: resuming persisted mission plan...");
+  }
   updateProgress(50, "Squad: executing mission...");
   await AgentOrchestrator.executeMission(missionId, { autoApproveSafeTools: payload.autoApproveSafeTools !== false, provider: payload.provider || "gemini", model: payload.model });
+  const finalMission = db.getMissionById(missionId);
+  if (!finalMission || finalMission.status !== "completed") {
+    throw new Error(`Mission execution ended with status: ${finalMission?.status || "missing"}`);
+  }
   updateProgress(100, "Autonomous mission completed.");
   return { missionId, goalId: payload.goalId };
 });
