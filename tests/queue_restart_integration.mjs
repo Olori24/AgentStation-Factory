@@ -3,8 +3,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
+import { createRequire } from 'node:module';
 
 const repoRoot = process.cwd();
+const tsxLoader = createRequire(import.meta.url).resolve('tsx');
 const tempRoot = mkdtempSync(path.join(tmpdir(), 'agentstation-queue-restart-'));
 const queueUrl = pathToFileURL(path.join(repoRoot, 'server/queue.ts')).href;
 const dbUrl = pathToFileURL(path.join(repoRoot, 'server/db.ts')).href;
@@ -19,7 +21,7 @@ const baseEnv = {
 function runChild(label, source, timeout = 15000) {
   const result = spawnSync(
     process.execPath,
-    ['--import', 'tsx', '--input-type=module', '-e', source],
+    ['--import', tsxLoader, '--input-type=module', '-e', source],
     { cwd: tempRoot, env: baseEnv, encoding: 'utf8', timeout },
   );
   if (result.stdout) process.stdout.write(result.stdout);
