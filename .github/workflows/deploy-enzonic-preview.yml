@@ -4,21 +4,48 @@ on:
   push:
     branches:
       - fix/mission-integrity-gate
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: enzonic-preview
+  cancel-in-progress: true
+
 jobs:
   deploy-preview:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout preview branch
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+
+      - name: Validate deployment credential
+        env:
+          ENZONIC_TOKEN: ${{ secrets.ENZONIC_TOKEN }}
+        run: |
+          if [ -z "$ENZONIC_TOKEN" ]; then
+            echo "::error::ENZONIC_TOKEN is missing. Add a narrowly scoped Enzonic Deploy token; do not reuse the read-only MCP token."
+            exit 1
+          fi
+
       - name: Deploy preview to Enzonic
-        id: deploy
+        id: enzonic
         uses: enzonic/deploy-action@v1
         with:
           token: ${{ secrets.ENZONIC_TOKEN }}
           project: agentstation-workforce
-      - name: Report preview URL
-        run: echo "Enzonic preview: ${{ steps.deploy.outputs.url }}"
+
+      - name: Verify preview URL
+        env:
+          PREVIEW_URL: ${{ steps.enzonic.outputs.url }}
+        run: |
+          if [ -z "$PREVIEW_URL" ]; then
+            echo "::error::Enzonic deploy action did not return a preview URL."
+            exit 1
+          fi
+          echo "Enzonic preview deployment created."
+          echo "Preview URL: $PREVIEW_URL"
