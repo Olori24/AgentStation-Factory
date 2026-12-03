@@ -97,7 +97,10 @@ class BackgroundJobQueue extends EventEmitter {
       );
       if (existing) return { job: existing as EnqueuedJob<T>, deduplicated: true };
     }
-    return { job: this.enqueue(type, payload, options), deduplicated: false };
+    const job = this.enqueue(type, payload, options);
+    // Do not acknowledge a durable dispatch until its waiting record is flushed.
+    await db.flush();
+    return { job, deduplicated: false };
   }
 
   private recoverPersistedJobs() {
