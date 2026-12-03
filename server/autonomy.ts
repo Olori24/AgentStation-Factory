@@ -163,9 +163,13 @@ class AutonomyScheduler {
     this.timer = setInterval(() => { void runTick(); }, Math.max(5000, Number(process.env.AUTONOMY_TICK_MS || 15000)));
   }
 
-  stop() {
+  async stop() {
     if (this.timer) clearInterval(this.timer);
     this.timer = undefined;
+    const deadline = Date.now() + 10000;
+    while (this.tickInProgress && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
   }
 
   async status() {
