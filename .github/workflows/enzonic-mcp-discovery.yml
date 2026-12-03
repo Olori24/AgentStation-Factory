@@ -1,4 +1,4 @@
-name: Enzonic API Discovery (Read Only)
+name: Enzonic Account Preflight (Read Only)
 
 on:
   workflow_dispatch:
@@ -7,21 +7,17 @@ permissions:
   contents: read
 
 jobs:
-  inspect-read-only-tools:
+  inspect-account:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: List scoped Enzonic MCP tools
+      - name: Inspect Enzonic projects and usage
         env:
           ENZONIC_TOKEN: ${{ secrets.ENZONIC_TOKEN }}
         run: |
           node --input-type=module <<'NODE'
           const token = process.env.ENZONIC_TOKEN?.trim();
-          if (!token) {
-            console.error("ENZONIC_TOKEN is not configured.");
-            process.exit(1);
-          }
-
+          if (!token) throw new Error("ENZONIC_TOKEN is not configured.");
           const endpoint = "https://panel.enzonic.com/api/cloud/mcp";
           const protocolVersion = "2025-03-26";
           const headers = {
@@ -41,51 +37,40 @@ jobs:
               redirect: "error",
               signal: AbortSignal.timeout(15000),
             });
-            if (!response.ok) {
-              console.error(`Enzonic MCP returned HTTP ${response.status}`);
-              process.exit(1);
-            }
+            if (!response.ok) throw new Error(`Enzonic MCP HTTP ${response.status}`);
             const raw = await response.text();
             let payload;
             if ((response.headers.get("content-type") || "").includes("text/event-stream")) {
-              const dataLine = raw.split(/\r?\n/).find((line) => line.startsWith("data:"));
-              payload = dataLine ? JSON.parse(dataLine.slice(5).trim()) : null;
-            } else {
-              payload = raw.trim() ? JSON.parse(raw) : null;
-            }
-            if (payload?.error) {
-              console.error("Enzonic MCP rejected the read-only discovery request.");
-              process.exit(1);
-            }
+              const line = raw.split(/\r?\n/).find((item) => item.startsWith("data:"));
+              payload = line ? JSON.parse(line.slice(5).trim()) : null;
+            } else payload = raw.trim() ? JSON.parse(raw) : null;
+            if (payload?.error) throw new Error("Enzonic MCP rejected a read-only request");
             return { payload, sessionId: response.headers.get("Mcp-Session-Id") || sessionId };
           }
 
           const init = await rpc({
-            jsonrpc: "2.0",
-            id: 1,
-            method: "initialize",
-            params: {
-              protocolVersion,
-              capabilities: {},
-              clientInfo: { name: "AgentStation-Preview-Discovery", version: "1.0.0" },
-            },
+            jsonrpc: "2.0", id: 1, method: "initialize",
+            params: { protocolVersion, capabilities: {}, clientInfo: { name: "AgentStation-Preflight", version: "1.0.0" } },
           });
-          if (!init.payload?.result) {
-            console.error("Enzonic MCP initialization returned no result.");
-            process.exit(1);
-          }
-          await rpc({ jsonrpc: "2.0", method: "notifications/initialized" }, init.sessionId);
-          const listed = await rpc({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }, init.sessionId);
+          if (!init.payload?.result) throw new Error("Enzonic MCP initialization failed");
+          const sid = init.sessionId;
+          await rpc({ jsonrpc: "2.0", method: "notifications/initialized" }, sid);
+          const listed = await rpc({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }, sid);
           const tools = listed.payload?.result?.tools || [];
-          const relevant = tools.filter((tool) =>
-            /deploy|project|environment|plan|usage|account|balance|billing|database|deployment/i.test(tool.name)
-          );
-          console.log(JSON.stringify(relevant.map((tool) => ({
-            name: tool.name,
-            description: tool.description,
-            annotations: tool.annotations,
-            inputSchema: tool.inputSchema,
+          console.log("AVAILABLE_TOOLS:", JSON.stringify(tools.map((t) => ({
+            name: t.name, description: t.description, annotations: t.annotations, inputSchema: t.inputSchema
           })), null, 2));
-          console.log(`Total tools exposed by this token: ${tools.length}`);
-          console.log(`Relevant read/deploy/account tools: ${relevant.length}`);
+
+          async function callReadOnly(name, args, id) {
+            const tool = tools.find((item) => item.name === name && item.annotations?.readOnlyHint === true);
+            if (!tool) throw new Error(`Required read-only Enzonic tool unavailable: ${name}`);
+            const response = await rpc({
+              jsonrpc: "2.0", id, method: "tools/call",
+              params: { name, arguments: args },
+            }, sid);
+            console.log(`RESULT_${name.toUpperCase()}:`, JSON.stringify(response.payload?.result ?? null));
+          }
+
+          await callReadOnly("list_projects", { limit: 100 }, 3);
+          await callReadOnly("get_usage", {}, 4);
           NODE
