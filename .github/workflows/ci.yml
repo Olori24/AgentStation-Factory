@@ -53,8 +53,9 @@ jobs:
         run: node tests/queue_restart_integration.mjs
 
       - name: Verify queue recovery across real process restart (Neon PostgreSQL)
-        if: ${{ secrets.AGENTSTATION_TEST_DATABASE_URL != '' }}
+        if: env.HAS_NEON_TEST_DATABASE == 'true'
         env:
+          HAS_NEON_TEST_DATABASE: ${{ secrets.AGENTSTATION_TEST_DATABASE_URL != '' }}
           AGENTSTATION_STORAGE: postgres
           DATABASE_URL: ${{ secrets.AGENTSTATION_TEST_DATABASE_URL }}
         run: node tests/queue_restart_integration.mjs
