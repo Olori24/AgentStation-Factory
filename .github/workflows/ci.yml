@@ -49,6 +49,9 @@ jobs:
       - name: Run pytest suite
         run: python -m pytest -v tests/test_mission_sandbox.py tests/security_static_audit.py tests/test_autonomy_postgres_seed.py tests/test_autonomy_scheduler_reliability.py tests/test_queue_restart_recovery.py
 
+      - name: Verify queue recovery across real process restart
+        run: node tests/queue_restart_integration.mjs
+
   e2e-demo:
     name: End-to-end demo (fresh server)
     runs-on: ubuntu-latest
