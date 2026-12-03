@@ -179,7 +179,18 @@ class AutonomyScheduler {
   async list() {
     const db = await getSql();
     if (db) {
-      const rows = await db`SELECT * FROM autonomy_goals ORDER BY created_at`;
+      let rows = await db`SELECT * FROM autonomy_goals ORDER BY created_at`;
+      // A fresh PostgreSQL database has no JSON seed file. Seed the built-in
+      // goals once, idempotently, before reporting an empty autonomous workforce.
+      if (rows.length === 0) {
+        for (const g of this.goals) {
+          await db`INSERT INTO autonomy_goals
+            (id,name,objective,interval_minutes,status,auto_approve_safe_tools,provider,model,next_run_at,last_run_at,last_job_id,consecutive_failures,created_at,updated_at)
+            VALUES (${g.id},${g.name},${g.objective},${g.intervalMinutes},${g.status},${g.autoApproveSafeTools},${g.provider || null},${g.model || null},${g.nextRunAt},${g.lastRunAt || null},${g.lastJobId || null},${g.consecutiveFailures},${g.createdAt},${g.updatedAt})
+            ON CONFLICT (id) DO NOTHING`;
+        }
+        rows = await db`SELECT * FROM autonomy_goals ORDER BY created_at`;
+      }
       return rows.map((r: any) => this.row(r));
     }
     return this.goals;
@@ -244,8 +255,13 @@ class AutonomyScheduler {
   }
 
   async triggerGoalNow(id: string) {
-    const g = this.goals.find(x => x.id === id);
+    const g = (await this.list()).find(x => x.id === id);
     if (!g) return undefined;
+    if (await getSql()) {
+      const immediate = { ...g, nextRunAt: new Date().toISOString() };
+      await this.dispatch(immediate);
+      return (await this.list()).find(x => x.id === id);
+    }
     await this.local(g);
     return g;
   }
