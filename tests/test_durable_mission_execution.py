@@ -32,7 +32,7 @@ def test_unique_dispatch_waits_for_recovery_deduplicates_and_flushes():
 
     assert 'await this.readyPromise' in method
     assert "job.type === type" in method
-    assert "job.missionId === options.missionId" in method
+    assert "job.missionId === missionId" in method
     assert "job.status === 'waiting' || job.status === 'active'" in method
     assert "deduplicated: true" in method
     assert "await db.flush()" in method
