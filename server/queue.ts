@@ -89,12 +89,13 @@ class BackgroundJobQueue extends EventEmitter {
     for (const record of persisted) {
       if (record.status !== 'waiting' && record.status !== 'active') continue;
       const payload = record.payload || {};
-      const stale = record.status === 'active' && record.leaseExpiresAt && Date.parse(record.leaseExpiresAt) < Date.now();
+      const stale = record.status === 'active' && (!record.leaseExpiresAt || Date.parse(record.leaseExpiresAt) <= Date.now());
       const job: EnqueuedJob = {
         id: record.id, type: record.type, missionId: record.missionId, payload,
-        status: stale ? 'waiting' : record.status, progress: record.progress,
+        status: stale ? (record.attempt >= record.maxAttempts ? 'failed' : 'waiting') : record.status, progress: record.progress,
         attempt: record.attempt, maxAttempts: record.maxAttempts, createdAt: record.createdAt,
-        startedAt: stale ? undefined : record.startedAt, result: record.result, error: stale ? 'Recovered after worker lease expiry' : record.error,
+        startedAt: stale ? undefined : record.startedAt, result: record.result, error: stale ? (record.attempt >= record.maxAttempts ? 'Worker lease expired; retry limit exhausted' : 'Recovered after worker lease expiry') : record.error,
+        finishedAt: stale && record.attempt >= record.maxAttempts ? new Date().toISOString() : record.finishedAt,
         finishedAt: record.finishedAt, leaseId: stale ? undefined : record.leaseId, leaseExpiresAt: stale ? undefined : record.leaseExpiresAt,
       };
       this.queue.push(job);
@@ -168,12 +169,9 @@ class BackgroundJobQueue extends EventEmitter {
     if (!nextJob) return;
 
     const worker = this.workers.get(nextJob.type);
-    if (!worker) {
-      nextJob.status = 'failed';
-      nextJob.error = `No worker registered for job type: ${nextJob.type}`;
-      this.syncDb(nextJob);
-      return;
-    }
+    // Worker modules may register after queue initialization; leave the job
+    // waiting rather than permanently failing it during startup ordering.
+    if (!worker) return;
 
     this.activeCount++;
     nextJob.status = 'active';
@@ -183,7 +181,17 @@ class BackgroundJobQueue extends EventEmitter {
     nextJob.leaseExpiresAt = new Date(Date.now() + this.leaseMs).toISOString();
     nextJob.startedAt = new Date().toISOString();
     this.syncDb(nextJob);
-    await db.flush();
+    try {
+      await db.flush();
+    } catch (err) {
+      nextJob.status = 'waiting';
+      nextJob.leaseId = undefined;
+      nextJob.leaseExpiresAt = undefined;
+      this.activeCount--;
+      this.syncDb(nextJob);
+      console.error('[Queue] Could not persist job claim; execution deferred:', err instanceof Error ? err.message : 'unknown error');
+      return;
+    }
     streaming.streamJobProgress(nextJob.id, 5, 'active', `Job processing started (attempt ${nextJob.attempt})`);
 
     const updateProgress = (pct: number, msg?: string) => {
