@@ -95,8 +95,7 @@ class BackgroundJobQueue extends EventEmitter {
         status: stale ? (record.attempt >= record.maxAttempts ? 'failed' : 'waiting') : record.status, progress: record.progress,
         attempt: record.attempt, maxAttempts: record.maxAttempts, createdAt: record.createdAt,
         startedAt: stale ? undefined : record.startedAt, result: record.result, error: stale ? (record.attempt >= record.maxAttempts ? 'Worker lease expired; retry limit exhausted' : 'Recovered after worker lease expiry') : record.error,
-        finishedAt: stale && record.attempt >= record.maxAttempts ? new Date().toISOString() : record.finishedAt,
-        finishedAt: record.finishedAt, leaseId: stale ? undefined : record.leaseId, leaseExpiresAt: stale ? undefined : record.leaseExpiresAt,
+        finishedAt: stale && record.attempt >= record.maxAttempts ? new Date().toISOString() : record.finishedAt, leaseId: stale ? undefined : record.leaseId, leaseExpiresAt: stale ? undefined : record.leaseExpiresAt,
       };
       this.queue.push(job);
     }
@@ -154,6 +153,8 @@ class BackgroundJobQueue extends EventEmitter {
     this.tickInFlight = current;
     try {
       await current;
+    } catch (err) {
+      console.error('[Queue] Tick failed:', err instanceof Error ? err.message : 'unknown error');
     } finally {
       if (this.tickInFlight === current) this.tickInFlight = null;
     }
