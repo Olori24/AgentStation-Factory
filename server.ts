@@ -132,26 +132,36 @@ app.post("/api/auth/signup", authRateLimit, async (req, res) => {
 
   const now = new Date().toISOString();
   const userId = `user-${crypto.randomUUID()}`;
-  const organizationId = `org-${crypto.randomUUID()}`;
-  const organization = {
-    id: organizationId,
-    name: `${name}'s Workspace`,
-    slug: `workspace-${crypto.randomBytes(6).toString("hex")}`,
-    tier: "starter" as const,
-    quotaRemaining: 100,
-    createdAt: now,
-  };
+  const firstAdminOrganization = db.getOrganizations().find((item) => item.id === "org-station-01");
+  const hasPasswordAccount = db.getUsers().some((item) => Boolean(item.passwordHash));
+  const claimInitialAdmin =
+    process.env.ALLOW_FIRST_ADMIN_SIGNUP === "true" &&
+    !hasPasswordAccount &&
+    Boolean(firstAdminOrganization);
+  const organizationId = claimInitialAdmin
+    ? firstAdminOrganization!.id
+    : `org-${crypto.randomUUID()}`;
+  const organization = claimInitialAdmin
+    ? firstAdminOrganization!
+    : {
+        id: organizationId,
+        name: `${name}'s Workspace`,
+        slug: `workspace-${crypto.randomBytes(6).toString("hex")}`,
+        tier: "starter" as const,
+        quotaRemaining: 100,
+        createdAt: now,
+      };
   const user = {
     id: userId,
     email,
     name,
     passwordHash: hashPassword(password),
-    role: "engineer" as const,
+    role: (claimInitialAdmin ? "admin" : "engineer") as "admin" | "engineer",
     avatar: "",
     organizationId,
     createdAt: now,
   };
-  db.addOrganization(organization);
+  if (!claimInitialAdmin) db.addOrganization(organization);
   db.addUser(user);
   try {
     await db.flush();
