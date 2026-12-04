@@ -10,6 +10,7 @@ def test_enzonic_worker_job_type_is_registered_and_opt_in():
     assert 'jobQueue.registerWorker("enzonic_ai"' in server
     assert 'ENZONIC_WORKER_URL' in client
     assert 'ENZONIC_WORKER_TOKEN' in client
+    assert 'workerUrl.protocol !== "https:"' in client
 
 
 def test_enzonic_client_signs_requests_and_uses_stable_idempotency_key():
@@ -30,3 +31,10 @@ def test_enzonic_worker_requires_ai_provider_and_never_runs_unsigned_jobs():
     assert '"x-goog-api-key": apiKey' in worker
     assert "MAX_CONCURRENT_JOBS = 2" in worker
     assert 'GEMINI_API_KEY' in worker
+
+
+def test_enzonic_worker_source_passes_node_syntax_check():
+    import subprocess
+
+    result = subprocess.run(["node", "--check", "workers/enzonic/index.js"], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
