@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
+import { getPostgresPool } from './postgres';
 
 export interface UserRecord {
   id: string;
@@ -188,47 +189,66 @@ const DATA_DIR = path.join(process.cwd(), 'data');
 const DB_FILE = path.join(DATA_DIR, 'agentstation_relational_db.json');
 const STORAGE_BACKEND = (process.env.AGENTSTATION_STORAGE || (process.env.NODE_ENV === 'production' ? 'postgres' : 'json')).trim().toLowerCase();
 const DATABASE_URL = (process.env.DATABASE_URL || process.env.POSTGRES_URL || process.env.NEON_DATABASE_URL || '').trim();
-let postgresSql: any = null;
 let postgresReady = false;
 let postgresLoadPromise: Promise<void> | null = null;
 
-async function getPostgresSql() {
-  if (postgresSql) return postgresSql;
+function getPostgresConnectionPool() {
   if (!DATABASE_URL) throw new Error('DATABASE_URL is required for PostgreSQL storage');
-  const neon = await import('@neondatabase/serverless');
-  postgresSql = neon.neon(DATABASE_URL);
-  return postgresSql;
+  return getPostgresPool(DATABASE_URL);
 }
 
 async function loadPostgresState(target: DatabaseSchema): Promise<void> {
-  const sql = await getPostgresSql();
+  const pool = getPostgresConnectionPool();
+  const client = await pool.connect();
   const organizationId = DEFAULT_ORG.id;
-  const rows = await sql.transaction([
-    sql`SELECT set_config('app.organization_id', ${organizationId}, true)`,
-    sql`SELECT version, data FROM agentstation_state WHERE organization_id = ${organizationId} LIMIT 1`,
-  ]);
-  const row = rows[1]?.[0];
-  if (row?.data && typeof row.data === 'object') {
-    Object.assign(target, row.data);
-    target.version = Number(row.version || target.version);
-  } else {
-    await persistPostgresState(target);
+  try {
+    await client.query('BEGIN');
+    await client.query("SELECT set_config('app.organization_id', $1, true)", [organizationId]);
+    const result = await client.query(
+      'SELECT version, data FROM agentstation_state WHERE organization_id = $1 LIMIT 1',
+      [organizationId],
+    );
+    const row = result.rows[0];
+    if (row?.data && typeof row.data === 'object') {
+      Object.assign(target, row.data);
+      target.version = Number(row.version || target.version);
+    } else {
+      await persistPostgresState(target, client);
+    }
+    await client.query('COMMIT');
+    postgresReady = true;
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
+  } finally {
+    client.release();
   }
-  postgresReady = true;
 }
 
-async function persistPostgresState(source: DatabaseSchema): Promise<void> {
-  const sql = await getPostgresSql();
+async function persistPostgresState(source: DatabaseSchema, existingClient?: any): Promise<void> {
+  const pool = getPostgresConnectionPool();
+  const client = existingClient || await pool.connect();
+  const ownsClient = !existingClient;
   const organizationId = DEFAULT_ORG.id;
   const snapshot = JSON.stringify(source);
-  await sql.transaction([
-    sql`SELECT set_config('app.organization_id', ${organizationId}, true)`,
-    sql`INSERT INTO agentstation_state (organization_id, version, data, updated_at)
-         VALUES (${organizationId}, ${source.version}, ${snapshot}::jsonb, now())
-         ON CONFLICT (organization_id)
-         DO UPDATE SET version = EXCLUDED.version, data = EXCLUDED.data, updated_at = now()`,
-  ]);
-  postgresReady = true;
+  try {
+    if (ownsClient) await client.query('BEGIN');
+    await client.query("SELECT set_config('app.organization_id', $1, true)", [organizationId]);
+    await client.query(
+      `INSERT INTO agentstation_state (organization_id, version, data, updated_at)
+       VALUES ($1, $2, $3::jsonb, now())
+       ON CONFLICT (organization_id)
+       DO UPDATE SET version = EXCLUDED.version, data = EXCLUDED.data, updated_at = now()`,
+      [organizationId, source.version, snapshot],
+    );
+    if (ownsClient) await client.query('COMMIT');
+    postgresReady = true;
+  } catch (error) {
+    if (ownsClient) await client.query('ROLLBACK').catch(() => {});
+    throw error;
+  } finally {
+    if (ownsClient) client.release();
+  }
 }
 
 const DEFAULT_ORG: OrganizationRecord = {

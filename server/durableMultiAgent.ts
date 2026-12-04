@@ -2,6 +2,7 @@ import crypto from "crypto";
 import { agentRouterChat } from "./agentRouter";
 import type { AgentTask } from "./multiAgent";
 import { instantiateObjectiveTemplate } from "./objectiveTemplates";
+import { getPostgresPool, queryRows } from "./postgres";
 
 type Sql = { query: <T = any>(text: string, params?: any[]) => Promise<T[]> };
 let sql: Sql | null = null;
@@ -13,11 +14,11 @@ async function getSql(): Promise<Sql | null> {
   const url = (process.env.DATABASE_URL || process.env.POSTGRES_URL || process.env.NEON_DATABASE_URL || "").trim();
   if (!url) return null;
   try {
-    const m = await import("@neondatabase/serverless");
-    sql = m.neon(url) as unknown as Sql;
+    await getPostgresPool(url).query("SELECT 1");
+    sql = { query: queryRows };
     return sql;
   } catch (error) {
-    console.warn("[DURABLE-MULTI-AGENT] Neon unavailable:", (error as Error).message);
+    console.warn("[DURABLE-MULTI-AGENT] PostgreSQL unavailable:", (error as Error).message);
     return null;
   }
 }
