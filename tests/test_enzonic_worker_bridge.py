@@ -41,3 +41,12 @@ def test_enzonic_worker_source_passes_node_syntax_check():
 
     result = subprocess.run(["node", "--check", "workers/enzonic/index.js"], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
+
+
+def test_agentstation_readiness_checks_durable_database_without_exposing_details():
+    server = Path("server.ts").read_text(encoding="utf-8")
+    assert 'req.path === "/ready"' in server
+    assert 'app.get("/api/ready"' in server
+    assert "await db.ready()" in server
+    assert 'status: "not_ready", database: "unavailable"' in server
+    assert 'status: "ready", database: "ready"' in server
