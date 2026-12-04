@@ -14,6 +14,8 @@ const nonces = new Map();
 const MAX_BODY = 16 * 1024;
 const MAX_JOBS = 100;
 const MAX_NONCES = 10000;
+const MAX_CONCURRENT_JOBS = 2;
+let activeJobs = 0;
 
 function send(res, status, value) {
   res.writeHead(status, {
@@ -60,9 +62,9 @@ async function runTask(job) {
       job.context ? "Context: " + job.context : "",
     ].filter(Boolean).join("\n\n");
     job.progress = 30;
-    const response = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" + encodeURIComponent(apiKey), {
+    const response = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent", {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
       body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { temperature: 0.2, maxOutputTokens: 2048 } }),
       signal: AbortSignal.timeout(60000),
     });
@@ -79,6 +81,17 @@ async function runTask(job) {
     job.error = error instanceof Error ? error.message.slice(0, 500) : "Worker execution failed";
     job.completedAt = new Date().toISOString();
   }
+}
+
+function pumpQueue() {
+  if (activeJobs >= MAX_CONCURRENT_JOBS) return;
+  const next = [...jobs.values()].find(job => job.status === "queued");
+  if (!next) return;
+  activeJobs++;
+  void runTask(next).finally(() => {
+    activeJobs--;
+    pumpQueue();
+  });
 }
 
 const server = http.createServer(async (req, res) => {
@@ -118,7 +131,7 @@ const server = http.createServer(async (req, res) => {
     const job = { id: jobId, requestId, task, context, status: "queued", progress: 0, createdAt: new Date().toISOString() };
     jobs.set(jobId, job);
     requests.set(requestId, jobId);
-    setImmediate(() => void runTask(job));
+    setImmediate(pumpQueue);
     return send(res, 202, { jobId, status: job.status, deduplicated: false });
   }
 
