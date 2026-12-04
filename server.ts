@@ -25,6 +25,7 @@ import { getAgentRouterConfigStatus, agentRouterWallet, agentRouterUsage } from 
 import { listObjectiveTemplates, getObjectiveTemplate, instantiateObjectiveTemplate } from "./server/objectiveTemplates";
 import { listSkills, getSkill, resolveSkills } from "./server/skillRegistry";
 import { runMiroFishSimulation } from "./server/simulationProvider";
+import { executeEnzonicTask } from "./server/enzonicWorker";
 
 dotenv.config();
 
@@ -2132,7 +2133,7 @@ app.get("/api/jobs/:id", requireRole(["admin"]), (req, res) => {
 
 app.post("/api/jobs/enqueue", requireRole(["admin","engineer"]), async (req, res) => {
   const { type, payload = {}, missionId } = req.body || {};
-  const allowedJobTypes: JobType[] = ["mission_synthesis", "sandbox_test", "video_render", "github_sync", "autonomous_mission"];
+  const allowedJobTypes: JobType[] = ["mission_synthesis", "sandbox_test", "video_render", "github_sync", "autonomous_mission", "enzonic_ai"];
   if (typeof type !== "string" || !allowedJobTypes.includes(type as JobType)) {
     return res.status(400).json({ success: false, error: "A supported job type is required" });
   }
@@ -2154,6 +2155,10 @@ app.post("/api/jobs/enqueue", requireRole(["admin","engineer"]), async (req, res
     console.error("[Jobs API] Durable enqueue failed:", error instanceof Error ? error.message : "unknown error");
     return res.status(503).json({ success: false, error: "Job queue is temporarily unavailable" });
   }
+});
+
+jobQueue.registerWorker("enzonic_ai", async (job, updateProgress) => {
+  return executeEnzonicTask(job, updateProgress);
 });
 
 jobQueue.registerWorker("autonomous_mission", async (job, updateProgress) => {
