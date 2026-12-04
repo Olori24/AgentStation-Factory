@@ -101,7 +101,7 @@ await sql`CREATE TABLE IF NOT EXISTS schema_migrations (
 const appliedRows = await sql`SELECT filename FROM schema_migrations`;
 const applied = new Set(appliedRows.map((row) => row.filename));
 const files = (await fs.readdir(migrationsDir))
-  .filter((name) => /^\\d+_.+\\.sql$/.test(name))
+  .filter((name) => /^\d+_.+\.sql$/.test(name))
   .sort();
 
 for (const filename of files) {
