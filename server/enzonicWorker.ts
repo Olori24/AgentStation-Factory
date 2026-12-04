@@ -12,7 +12,7 @@ function signedHeaders(token: string, body: string): Record<string, string> {
   const timestamp = String(Date.now());
   const nonce = crypto.randomUUID();
   const signature = crypto.createHmac("sha256", token)
-    .update(`${timestamp}. ${nonce}. ${body}`.replaceAll(". ", "."))
+    .update(timestamp + "." + nonce + "." + body)
     .digest("hex");
   return {
     "content-type": "application/json",
