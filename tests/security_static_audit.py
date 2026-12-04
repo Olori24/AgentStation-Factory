@@ -164,3 +164,11 @@ def test_autonomy_requires_explicit_opt_in_and_durable_production_store():
     assert 'if (process.env.AUTONOMY_ENABLED === "true") void autonomy.start();' in server
     assert 'error: "Autonomy is disabled"' in server
     assert 'Durable autonomy store unavailable' in autonomy
+
+def test_first_admin_signup_is_opt_in_and_one_time():
+    server = read("server.ts")
+    assert 'process.env.ALLOW_FIRST_ADMIN_SIGNUP === "true"' in server
+    assert "db.getUsers().some((item) => Boolean(item.passwordHash))" in server
+    assert 'role: (claimInitialAdmin ? "admin" : "engineer")' in server
+    assert 'item.id === "org-station-01"' in server
+    assert "if (!claimInitialAdmin) db.addOrganization(organization);" in server
