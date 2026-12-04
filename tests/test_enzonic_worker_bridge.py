@@ -1,0 +1,30 @@
+from pathlib import Path
+
+
+def test_enzonic_worker_job_type_is_registered_and_opt_in():
+    queue = Path("server/queue.ts").read_text(encoding="utf-8")
+    server = Path("server.ts").read_text(encoding="utf-8")
+    client = Path("server/enzonicWorker.ts").read_text(encoding="utf-8")
+    assert "'enzonic_ai'" in queue
+    assert '"enzonic_ai"' in server
+    assert 'jobQueue.registerWorker("enzonic_ai"' in server
+    assert 'ENZONIC_WORKER_URL' in client
+    assert 'ENZONIC_WORKER_TOKEN' in client
+
+
+def test_enzonic_client_signs_requests_and_uses_stable_idempotency_key():
+    client = Path("server/enzonicWorker.ts").read_text(encoding="utf-8")
+    worker = Path("workers/enzonic/index.js").read_text(encoding="utf-8")
+    assert 'createHmac("sha256"' in client
+    assert 'requestId: job.id' in client
+    assert 'x-agentstation-signature' in worker
+    assert 'requests.get(requestId)' in worker
+    assert 'timingSafeEqual' in worker
+
+
+def test_enzonic_worker_requires_ai_provider_and_never_runs_unsigned_jobs():
+    worker = Path("workers/enzonic/index.js").read_text(encoding="utf-8")
+    assert 'if (!TOKEN) return false' in worker
+    assert 'if (!apiKey) throw new Error("AI provider is not configured' in worker
+    assert 'AbortSignal.timeout(60000)' in worker
+    assert 'GEMINI_API_KEY' in worker
