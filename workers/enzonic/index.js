@@ -11,7 +11,7 @@ const TOKEN = process.env.WORKER_API_TOKEN || (() => {
 const jobs = new Map();
 const requests = new Map();
 const nonces = new Map();
-const MAX_BODY = 16 * 1024;
+const MAX_BODY = 64 * 1024;
 const MAX_JOBS = 100;
 const MAX_NONCES = 10000;
 const MAX_CONCURRENT_JOBS = 2;
@@ -102,10 +102,15 @@ const server = http.createServer(async (req, res) => {
   if (!["GET", "POST"].includes(req.method || "")) return send(res, 405, { error: "Method not allowed" });
   let rawBody = "";
   if (req.method === "POST") {
+    const chunks = [];
+    let bodyBytes = 0;
     for await (const chunk of req) {
-      rawBody += chunk.toString("utf8");
-      if (Buffer.byteLength(rawBody) > MAX_BODY) return send(res, 413, { error: "Payload too large" });
+      const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      bodyBytes += bytes.length;
+      if (bodyBytes > MAX_BODY) return send(res, 413, { error: "Payload too large" });
+      chunks.push(bytes);
     }
+    rawBody = Buffer.concat(chunks, bodyBytes).toString("utf8");
   }
   if (!authorized(req, rawBody)) return send(res, 401, { error: "Unauthorized" });
 
