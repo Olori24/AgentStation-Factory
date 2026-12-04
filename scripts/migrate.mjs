@@ -1,14 +1,20 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { neon } from "@neondatabase/serverless";
+import { createRequire } from "node:module";
 
+const require = createRequire(path.join(process.cwd(), "package.json"));
+const { Pool } = require("pg");
 const url = String(process.env.DATABASE_URL || "").trim();
 if (!url) throw new Error("DATABASE_URL is required for database migrations");
 
-// Use the driver's HTTPS query API. Roar supplies a managed PostgreSQL
-// connection endpoint; the Pool/Client API requires a WebSocket proxy and
-// fails in this runtime before it can establish a database connection.
-const sql = neon(url);
+const pool = new Pool({
+  connectionString: url,
+  max: 1,
+  connectionTimeoutMillis: 15000,
+  idleTimeoutMillis: 10000,
+  keepAlive: true,
+  application_name: "AgentStation migrations",
+});
 const migrationsDir = path.resolve(process.cwd(), "db", "migrations");
 
 /**
@@ -93,35 +99,37 @@ function splitSqlStatements(source) {
   return statements;
 }
 
-await sql`CREATE TABLE IF NOT EXISTS schema_migrations (
-  filename text PRIMARY KEY,
-  applied_at timestamptz NOT NULL DEFAULT now()
-)`;
+const client = await pool.connect();
+try {
+  await client.query("CREATE TABLE IF NOT EXISTS schema_migrations (filename text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())");
+  const appliedRows = await client.query("SELECT filename FROM schema_migrations");
+  const applied = new Set(appliedRows.rows.map((row) => row.filename));
+  const files = (await fs.readdir(migrationsDir))
+    .filter((name) => /^\d+_.+\.sql$/.test(name))
+    .sort();
 
-const appliedRows = await sql`SELECT filename FROM schema_migrations`;
-const applied = new Set(appliedRows.map((row) => row.filename));
-const files = (await fs.readdir(migrationsDir))
-  .filter((name) => /^\d+_.+\.sql$/.test(name))
-  .sort();
+  for (const filename of files) {
+    if (applied.has(filename)) continue;
+    const source = await fs.readFile(path.join(migrationsDir, filename), "utf8");
+    const statements = splitSqlStatements(source);
+    if (statements.length === 0) {
+      throw new Error("Migration contains no SQL statements: " + filename);
+    }
 
-for (const filename of files) {
-  if (applied.has(filename)) continue;
-  const source = await fs.readFile(path.join(migrationsDir, filename), "utf8");
-  const statements = splitSqlStatements(source);
-  if (statements.length === 0) {
-    throw new Error(`Migration contains no SQL statements: ${filename}`);
+    try {
+      await client.query("BEGIN");
+      for (const statement of statements) await client.query(statement);
+      await client.query("INSERT INTO schema_migrations (filename) VALUES ($1)", [filename]);
+      await client.query("COMMIT");
+      console.log("Applied migration: " + filename);
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw new Error("Migration failed: " + filename + ": " + (error instanceof Error ? error.message : "unknown error"));
+    }
   }
 
-  // A single HTTP transaction keeps each migration atomic without requiring
-  // a persistent WebSocket session.
-  const queries = statements.map((statement) => sql.query(statement, []));
-  queries.push(sql`INSERT INTO schema_migrations (filename) VALUES (${filename})`);
-  try {
-    await sql.transaction(queries);
-    console.log(`Applied migration: ${filename}`);
-  } catch (error) {
-    throw new Error(`Migration failed: ${filename}: ${error instanceof Error ? error.message : "unknown error"}`);
-  }
+  console.log("Database migrations complete. Applied " + files.filter((name) => !applied.has(name)).length + " migration(s).");
+} finally {
+  client.release();
+  await pool.end();
 }
-
-console.log(`Database migrations complete. Applied ${files.filter((name) => !applied.has(name)).length} migration(s).`);
