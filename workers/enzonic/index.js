@@ -99,6 +99,11 @@ const server = http.createServer(async (req, res) => {
   if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/health")) {
     return send(res, 200, { service: "AgentStation Enzonic AI Worker", status: "online", mode: "authenticated-ai-worker" });
   }
+  if (req.method === "GET" && url.pathname === "/ready") {
+    const configured = { authentication: Boolean(TOKEN), aiProvider: Boolean(process.env.GEMINI_API_KEY) };
+    const ready = Object.values(configured).every(Boolean);
+    return send(res, ready ? 200 : 503, { service: "AgentStation Enzonic AI Worker", status: ready ? "ready" : "configuration_required", configured });
+  }
   if (!["GET", "POST"].includes(req.method || "")) return send(res, 405, { error: "Method not allowed" });
   let rawBody = "";
   if (req.method === "POST") {
