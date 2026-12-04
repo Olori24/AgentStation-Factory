@@ -70,12 +70,12 @@ export const Header: React.FC<HeaderProps> = ({
       <div className="flex items-center gap-2.5">
         <button
           onClick={onOpenOnboarding}
-          title="Quickstart & Real Use Case Test Drive"
+          title="Plain-language guide to using AgentStation"
           className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 hover:text-emerald-200 transition shadow-sm"
         >
           <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
-          <span className="hidden sm:inline">Test Drive & Onboard</span>
-          <span className="sm:hidden">Test Drive</span>
+          <span className="hidden sm:inline">How to use</span>
+          <span className="sm:hidden">Guide</span>
         </button>
 
         <button

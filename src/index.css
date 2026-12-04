@@ -203,3 +203,56 @@ button{-webkit-tap-highlight-color:transparent}
 .gradient-studio-shell input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
 .gradient-studio-shell input[type="color"]::-webkit-color-swatch { border: 1px solid rgba(255,255,255,.2); border-radius: 8px; }
 @media (prefers-reduced-motion: reduce) { .gradient-studio-preview { animation: none; } }
+
+/* Neon Aurora — subtle ambient lighting for the Operations Center. */
+.as-ops-modal{
+  background:
+    radial-gradient(ellipse at 14% 8%,rgba(118,87,255,.22),transparent 38%),
+    radial-gradient(ellipse at 88% 16%,rgba(72,231,255,.14),transparent 34%),
+    linear-gradient(135deg,#101b48 0%,#080e27 54%,#101b48 100%) !important;
+}
+.as-ops-panel{
+  background:linear-gradient(145deg,rgba(13,21,53,.94),rgba(7,13,34,.96)) !important;
+  border-color:rgba(118,87,255,.24) !important;
+  box-shadow:0 30px 100px rgba(0,0,0,.58),0 0 70px rgba(72,231,255,.07),0 0 80px rgba(118,87,255,.10) !important;
+}
+.as-ops-panel::before{
+  content:"";
+  position:absolute;
+  inset:0;
+  pointer-events:none;
+  border-radius:inherit;
+  background:
+    radial-gradient(ellipse at 12% 0%,rgba(118,87,255,.10),transparent 42%),
+    radial-gradient(ellipse at 100% 12%,rgba(72,231,255,.07),transparent 38%);
+}
+.as-ops-guide{
+  position:relative;
+  border:1px solid rgba(72,231,255,.18);
+  background:linear-gradient(110deg,rgba(118,87,255,.13),rgba(16,27,72,.58) 52%,rgba(72,231,255,.07));
+  box-shadow:inset 0 1px rgba(255,255,255,.035),0 12px 38px rgba(0,0,0,.18);
+}
+
+/* First-run guide uses the same restrained Neon Aurora language as Ops Center. */
+.as-onboarding-modal{
+  background:
+    radial-gradient(ellipse at 12% 8%,rgba(118,87,255,.19),transparent 38%),
+    radial-gradient(ellipse at 88% 12%,rgba(72,231,255,.12),transparent 36%),
+    linear-gradient(135deg,#101b48 0%,#080e27 58%,#101b48 100%) !important;
+}
+.as-onboarding-panel{
+  background:linear-gradient(145deg,rgba(13,21,53,.97),rgba(7,13,34,.98)) !important;
+  border:1px solid rgba(118,87,255,.25);
+  box-shadow:0 30px 100px rgba(0,0,0,.58),0 0 70px rgba(72,231,255,.06);
+}
+.as-onboarding-guide{
+  border:1px solid rgba(72,231,255,.20);
+  background:
+    radial-gradient(ellipse at 8% 0%,rgba(118,87,255,.22),transparent 52%),
+    radial-gradient(ellipse at 100% 20%,rgba(72,231,255,.11),transparent 44%),
+    linear-gradient(135deg,rgba(16,27,72,.9),rgba(10,16,42,.94));
+  box-shadow:inset 0 1px rgba(255,255,255,.04),0 18px 55px rgba(0,0,0,.2);
+}
+@media(prefers-reduced-motion:reduce){
+  .as-onboarding-modal,.as-onboarding-panel,.as-onboarding-guide{scroll-behavior:auto}
+}

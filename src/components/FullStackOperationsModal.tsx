@@ -243,8 +243,8 @@ export const FullStackOperationsModal: React.FC<FullStackOperationsModalProps> =
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-in fade-in duration-200">
-      <div className="relative w-full max-w-5xl bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+    <div className="as-ops-modal fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-in fade-in duration-200">
+      <div className="as-ops-panel relative w-full max-w-5xl bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-slate-950/60">
           <div className="flex items-center gap-3">
@@ -255,11 +255,11 @@ export const FullStackOperationsModal: React.FC<FullStackOperationsModalProps> =
               <div className="flex items-center gap-2">
                 <h2 className="text-base font-bold text-white tracking-wide">Full-Stack Operations Center</h2>
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-emerald-500/10 border border-emerald-500/30 text-emerald-400">
-                  ALL 5 PHASES ACTIVE
+                  5 SYSTEM AREAS
                 </span>
               </div>
               <p className="text-xs text-slate-400">
-                Relational Database • RBAC Sessions • SSE Telemetry • BullMQ Worker Pool • Isolated Sandbox • Cloud Artifacts
+                One place to inspect identity, live events, background work, safe execution and deliverables.
               </p>
             </div>
           </div>
@@ -346,6 +346,37 @@ export const FullStackOperationsModal: React.FC<FullStackOperationsModalProps> =
               </span>
             )}
           </button>
+        </div>
+
+        {/* Plain-language orientation: explains the selected system area before exposing controls. */}
+        <div className="as-ops-guide mx-4 sm:mx-6 mt-4 rounded-xl px-4 py-3">
+          <div className="flex items-start gap-3">
+            <div className="mt-0.5 h-2.5 w-2.5 shrink-0 rounded-full bg-cyan-300 shadow-[0_0_16px_rgba(72,231,255,.7)]" />
+            <div className="min-w-0">
+              <p className="text-[10px] font-bold uppercase tracking-[.18em] text-cyan-200/80">What this area does</p>
+              {activeTab === 'auth_db' && <>
+                <h3 className="mt-1 text-sm font-semibold text-white">Identity and saved work</h3>
+                <p className="mt-1 text-xs leading-relaxed text-slate-300">Shows who is signed in, their access role, and the records AgentStation has saved. This is where you check account identity and stored mission data.</p>
+              </>}
+              {activeTab === 'streaming' && <>
+                <h3 className="mt-1 text-sm font-semibold text-white">Live activity feed</h3>
+                <p className="mt-1 text-xs leading-relaxed text-slate-300">Shows events as the server sends them, such as agent updates and job progress. Connected means the event stream is open; it does not mean a worker is currently doing a job.</p>
+              </>}
+              {activeTab === 'queue' && <>
+                <h3 className="mt-1 text-sm font-semibold text-white">Work waiting to be processed</h3>
+                <p className="mt-1 text-xs leading-relaxed text-slate-300">Background jobs are tasks submitted for a worker to process. Check waiting, active, completed and failed jobs here. Enqueuing a job does not guarantee it has completed.</p>
+              </>}
+              {activeTab === 'sandbox' && <>
+                <h3 className="mt-1 text-sm font-semibold text-white">Isolated test environment</h3>
+                <p className="mt-1 text-xs leading-relaxed text-slate-300">Runs permitted commands against mission files in a controlled environment. Use it to test work before treating it as ready. A successful run is not a production deployment.</p>
+              </>}
+              {activeTab === 'artifacts' && <>
+                <h3 className="mt-1 text-sm font-semibold text-white">Files you can retrieve</h3>
+                <p className="mt-1 text-xs leading-relaxed text-slate-300">Packages mission outputs into downloadable deliverables. An artifact is a saved output, not proof that an external system has been updated.</p>
+              </>}
+              <p className="mt-2 text-[10px] text-slate-400">Use the tabs above to move between areas. Start with Identity and saved work, then inspect Live activity.</p>
+            </div>
+          </div>
         </div>
 
         {/* Tab Body */}
