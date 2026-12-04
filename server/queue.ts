@@ -3,7 +3,7 @@ import { EventEmitter } from 'events';
 import { db, JobRecord } from './db';
 import { streaming } from './streaming';
 
-export type JobType = 'mission_synthesis' | 'sandbox_test' | 'video_render' | 'github_sync' | 'autonomous_mission';
+export type JobType = 'mission_synthesis' | 'sandbox_test' | 'video_render' | 'github_sync' | 'autonomous_mission' | 'enzonic_ai';
 
 export interface JobOptions {
   maxAttempts?: number;
