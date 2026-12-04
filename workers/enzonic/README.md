@@ -16,6 +16,8 @@ Set these server-side in the AgentStation deployment:
 - `ENZONIC_WORKER_URL`: base URL of the Enzonic worker, including the port and without a trailing slash, for example `http://host:port`.
 - `ENZONIC_WORKER_TOKEN`: the same secret as the worker's `WORKER_API_TOKEN`.
 
+The worker must be exposed through HTTPS. Do not point AgentStation at the current plain-HTTP Enzonic port; task and context payloads must be encrypted in transit. If the Enzonic plan cannot provide TLS directly, put a trusted TLS reverse proxy in front of it before connecting.
+
 The AgentStation job type is `enzonic_ai`. Its payload is `{ "task": "...", "context": "..." }`. It is opt-in and requires all three values above to be configured.
 
 ## API
