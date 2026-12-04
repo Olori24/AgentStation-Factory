@@ -13,7 +13,7 @@ Never commit either secret or paste it into chat.
 
 Set these server-side in the AgentStation deployment:
 
-- `ENZONIC_WORKER_URL`: base URL of the Enzonic worker, including the port and without a trailing slash, for example `http://host:port`.
+- `ENZONIC_WORKER_URL`: HTTPS base URL of the Enzonic worker without a trailing slash, for example `https://agentstation-enzonic-worker.enzonic.dev`.
 - `ENZONIC_WORKER_TOKEN`: the same secret as the worker's `WORKER_API_TOKEN`.
 
 The worker must be exposed through HTTPS. Do not point AgentStation at the current plain-HTTP Enzonic port; task and context payloads must be encrypted in transit. If the Enzonic plan cannot provide TLS directly, put a trusted TLS reverse proxy in front of it before connecting.
@@ -23,10 +23,11 @@ The AgentStation job type is `enzonic_ai`. Its payload is `{ "task": "...", "con
 ## API
 
 - `GET /health`: public liveness only; does not reveal secrets or queue contents.
+- `GET /ready`: public readiness status. Returns HTTP 503 until both authentication and the AI provider are configured; exposes booleans only, never secret values.
 - `POST /api/jobs`: authenticated task submission. Requires `requestId`, `task`, and optional `context`. Repeated request IDs return the original job ID while the idempotency record is retained.
 - `GET /api/jobs/:jobId`: authenticated job status and result.
 
-Every API request requires an HMAC-SHA256 signature over `timestamp.nonce.rawBody`, with a five-minute timestamp window and one-time nonce. The worker limits request size to 16 KiB, task size to 5,000 characters, context to 10,000 characters, retained jobs to 100, and concurrent model calls to two.
+Every API request requires an HMAC-SHA256 signature over `timestamp.nonce.rawBody`, with a five-minute timestamp window and one-time nonce. The worker verifies HMAC against the original UTF-8 request bytes and limits request size to 64 KiB, task size to 5,000 characters, context to 10,000 characters, retained jobs to 100, and concurrent model calls to two.
 
 ## Reliability boundary
 
