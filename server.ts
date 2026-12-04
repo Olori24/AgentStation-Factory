@@ -209,7 +209,7 @@ app.post("/api/auth/logout", (req, res) => {
 });
 
 app.use("/api", (req, res, next) => {
-  if (req.path === "/health" || req.path === "/auth/signup" || req.path === "/auth/login" || req.path === "/auth/bootstrap" || req.path === "/github/webhook" || req.path === "/autonomy/heartbeat") return next();
+  if (req.path === "/health" || req.path === "/ready" || req.path === "/auth/signup" || req.path === "/auth/login" || req.path === "/auth/bootstrap" || req.path === "/github/webhook" || req.path === "/autonomy/heartbeat") return next();
   return authMiddleware(req as any, res, next);
 });
 app.use("/api/growth", growthRouter);
@@ -249,6 +249,17 @@ app.get("/api/health", (_req, res) => {
     status: "ok",
     timestamp: new Date().toISOString(),
   });
+});
+
+// Readiness check: unlike liveness, this confirms durable storage is reachable.
+// It exposes only a generic state and never returns connection details or secrets.
+app.get("/api/ready", async (_req, res) => {
+  try {
+    await db.ready();
+    return res.status(200).json({ status: "ready", database: "ready", timestamp: new Date().toISOString() });
+  } catch {
+    return res.status(503).json({ status: "not_ready", database: "unavailable", timestamp: new Date().toISOString() });
+  }
 });
 
 // Helper to ensure git repo is initialized in sandbox container
