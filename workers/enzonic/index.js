@@ -106,7 +106,12 @@ const server = http.createServer(async (req, res) => {
     const existing = requests.get(requestId);
     if (existing) return send(res, 202, { jobId: existing, status: jobs.get(existing)?.status || "queued", deduplicated: true });
     if (jobs.size >= MAX_JOBS) {
-      for (const [id, job] of jobs) if (job.status === "completed" || job.status === "failed") jobs.delete(id);
+      for (const [id, job] of jobs) {
+        if (job.status === "completed" || job.status === "failed") {
+          jobs.delete(id);
+          requests.delete(job.requestId);
+        }
+      }
       if (jobs.size >= MAX_JOBS) return send(res, 503, { error: "Worker queue is full" });
     }
     const jobId = crypto.randomUUID();
