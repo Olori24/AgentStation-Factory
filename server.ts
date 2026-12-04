@@ -25,6 +25,7 @@ import { getAgentRouterConfigStatus, agentRouterWallet, agentRouterUsage } from 
 import { listObjectiveTemplates, getObjectiveTemplate, instantiateObjectiveTemplate } from "./server/objectiveTemplates";
 import { listSkills, getSkill, resolveSkills } from "./server/skillRegistry";
 import { runMiroFishSimulation } from "./server/simulationProvider";
+import { executeEnzonicTask } from "./server/enzonicWorker";
 
 dotenv.config();
 
@@ -208,7 +209,7 @@ app.post("/api/auth/logout", (req, res) => {
 });
 
 app.use("/api", (req, res, next) => {
-  if (req.path === "/health" || req.path === "/auth/signup" || req.path === "/auth/login" || req.path === "/auth/bootstrap" || req.path === "/github/webhook" || req.path === "/autonomy/heartbeat") return next();
+  if (req.path === "/health" || req.path === "/ready" || req.path === "/auth/signup" || req.path === "/auth/login" || req.path === "/auth/bootstrap" || req.path === "/github/webhook" || req.path === "/autonomy/heartbeat") return next();
   return authMiddleware(req as any, res, next);
 });
 app.use("/api/growth", growthRouter);
@@ -248,6 +249,17 @@ app.get("/api/health", (_req, res) => {
     status: "ok",
     timestamp: new Date().toISOString(),
   });
+});
+
+// Readiness check: unlike liveness, this confirms durable storage is reachable.
+// It exposes only a generic state and never returns connection details or secrets.
+app.get("/api/ready", async (_req, res) => {
+  try {
+    await db.ready();
+    return res.status(200).json({ status: "ready", database: "ready", timestamp: new Date().toISOString() });
+  } catch {
+    return res.status(503).json({ status: "not_ready", database: "unavailable", timestamp: new Date().toISOString() });
+  }
 });
 
 // Helper to ensure git repo is initialized in sandbox container
@@ -2132,7 +2144,7 @@ app.get("/api/jobs/:id", requireRole(["admin"]), (req, res) => {
 
 app.post("/api/jobs/enqueue", requireRole(["admin","engineer"]), async (req, res) => {
   const { type, payload = {}, missionId } = req.body || {};
-  const allowedJobTypes: JobType[] = ["mission_synthesis", "sandbox_test", "video_render", "github_sync", "autonomous_mission"];
+  const allowedJobTypes: JobType[] = ["mission_synthesis", "sandbox_test", "video_render", "github_sync", "autonomous_mission", "enzonic_ai"];
   if (typeof type !== "string" || !allowedJobTypes.includes(type as JobType)) {
     return res.status(400).json({ success: false, error: "A supported job type is required" });
   }
@@ -2154,6 +2166,10 @@ app.post("/api/jobs/enqueue", requireRole(["admin","engineer"]), async (req, res
     console.error("[Jobs API] Durable enqueue failed:", error instanceof Error ? error.message : "unknown error");
     return res.status(503).json({ success: false, error: "Job queue is temporarily unavailable" });
   }
+});
+
+jobQueue.registerWorker("enzonic_ai", async (job, updateProgress) => {
+  return executeEnzonicTask(job, updateProgress);
 });
 
 jobQueue.registerWorker("autonomous_mission", async (job, updateProgress) => {

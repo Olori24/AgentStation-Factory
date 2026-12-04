@@ -72,7 +72,7 @@ export interface AgentLogRecord {
 
 export interface JobRecord {
   id: string;
-  type: 'mission_synthesis' | 'sandbox_test' | 'video_render' | 'github_sync' | 'autonomous_mission';
+  type: 'mission_synthesis' | 'sandbox_test' | 'video_render' | 'github_sync' | 'autonomous_mission' | 'enzonic_ai';
   missionId?: string;
   status: 'waiting' | 'active' | 'completed' | 'failed';
   progress: number; // 0 - 100
