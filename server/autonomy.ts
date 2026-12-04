@@ -3,6 +3,7 @@ import fs from "fs";
 import path from "path";
 import { agentRouterChat, isAgentRouterConfigured } from "./agentRouter";
 import { processDurableAgents } from "./durableMultiAgent";
+import { getPostgresPool, sqlTag } from "./postgres";
 
 export type GoalStatus = "active" | "paused" | "completed" | "failed";
 export interface AutonomousGoal {
@@ -22,11 +23,12 @@ async function getSql(): Promise<Sql | null> {
   const url = (process.env.DATABASE_URL || process.env.POSTGRES_URL || process.env.NEON_DATABASE_URL || "").trim();
   if (!url) return null;
   try {
-    const m = await import("@neondatabase/serverless");
-    sql = m.neon(url) as Sql;
+    const pool = getPostgresPool(url);
+    await pool.query("SELECT 1");
+    sql = sqlTag;
     return sql;
-  } catch (e) {
-    console.warn("[AUTONOMY] Neon unavailable:", (e as Error).message);
+  } catch (error) {
+    console.warn("[AUTONOMY] PostgreSQL unavailable:", (error as Error).message);
     return null;
   }
 }
