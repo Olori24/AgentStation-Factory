@@ -27,4 +27,6 @@ def test_enzonic_worker_requires_ai_provider_and_never_runs_unsigned_jobs():
     assert 'if (!TOKEN) return false' in worker
     assert 'if (!apiKey) throw new Error("AI provider is not configured' in worker
     assert 'AbortSignal.timeout(60000)' in worker
+    assert '"x-goog-api-key": apiKey' in worker
+    assert "MAX_CONCURRENT_JOBS = 2" in worker
     assert 'GEMINI_API_KEY' in worker
