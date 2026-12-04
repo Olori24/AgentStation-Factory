@@ -1,7 +1,10 @@
 import { createRequire } from "node:module";
 import path from "node:path";
 
-const require = createRequire(path.join(process.cwd(), "package.json"));
+const moduleRoot = typeof __dirname !== "undefined"
+  ? path.resolve(__dirname, "..")
+  : path.resolve(process.env.INIT_CWD || process.env.PWD || process.cwd());
+const require = createRequire(path.join(moduleRoot, "package.json"));
 const { Pool } = require("pg");
 
 let pool: any = null;
