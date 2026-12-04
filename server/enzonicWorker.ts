@@ -44,7 +44,9 @@ async function request(url: string, token: string, method: "GET" | "POST", body?
 }
 
 export async function executeEnzonicTask(job: { id: string; payload: any }, updateProgress: Progress) {
-  const baseUrl = requiredEnv("ENZONIC_WORKER_URL").replace(/\/+$/, "");
+  const workerUrl = new URL(requiredEnv("ENZONIC_WORKER_URL"));
+  if (workerUrl.protocol !== "https:") throw new Error("ENZONIC_WORKER_URL must use HTTPS; plaintext worker traffic is disabled");
+  const baseUrl = workerUrl.toString().replace(/\/+$/, "");
   const token = requiredEnv("ENZONIC_WORKER_TOKEN");
   const task = typeof job.payload?.task === "string" ? job.payload.task.trim() : "";
   const context = typeof job.payload?.context === "string" ? job.payload.context : "";
