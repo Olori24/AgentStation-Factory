@@ -10,6 +10,15 @@ CREATE TABLE IF NOT EXISTS agentstation_state (
 ALTER TABLE agentstation_state ENABLE ROW LEVEL SECURITY;
 ALTER TABLE agentstation_state FORCE ROW LEVEL SECURITY;
 
+DROP POLICY IF EXISTS agentstation_state_tenant_access ON agentstation_state;
+CREATE POLICY agentstation_state_tenant_access
+  ON agentstation_state
+  AS PERMISSIVE
+  FOR ALL
+  TO PUBLIC
+  USING (organization_id = current_setting('app.organization_id', true))
+  WITH CHECK (organization_id = current_setting('app.organization_id', true));
+
 DROP POLICY IF EXISTS agentstation_state_tenant_isolation ON agentstation_state;
 CREATE POLICY agentstation_state_tenant_isolation
   ON agentstation_state
