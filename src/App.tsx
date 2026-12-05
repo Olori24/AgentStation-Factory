@@ -36,25 +36,29 @@ import { GradientStudio } from './components/GradientStudio';
 import { AutonomyCommandCenter } from './components/AutonomyCommandCenter';
 import { CommandPalette } from './components/CommandPalette';
 import { DEFAULT_AGENTS, INITIAL_MISSION, GITHUB_REPO_INFO } from './data/defaults';
-import { SAMPLE_MISSIONS } from './data/sampleMissions';
 import { SquadMission, AgentProfile, AgentRole, AgentLogEntry, WorkspaceFile, VideoProject, CiStatusInfo, TerminalStreamMessage } from './types';
 import { executeAutonomousPipeline, simulateSandboxCommand } from './services/autonomousEngine';
 
-function AgentStationApp() {
-  const [missionHistory, setMissionHistory] = useState<SquadMission[]>(() => {
-    try {
-      const saved = localStorage.getItem('agentstation_missions_v1');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-    } catch {}
-    return SAMPLE_MISSIONS;
-  });
+const EMPTY_MISSION: SquadMission = {
+  ...INITIAL_MISSION,
+  id: 'mission-empty',
+  prompt: '',
+  createdAt: '',
+  status: 'draft',
+  currentStage: 'Ready for your first mission',
+  progressPercent: 0,
+  files: [],
+  logs: [],
+  subtasks: [],
+  execution: undefined,
+  video: undefined,
+};
 
-  const [mission, setMission] = useState<SquadMission>(() => {
-    return missionHistory[0] || INITIAL_MISSION;
-  });
+function AgentStationApp() {
+  // Mission history is server-owned and authenticated. Never hydrate it from
+  // a browser-global key or demo fixtures shared by different accounts.
+  const [missionHistory, setMissionHistory] = useState<SquadMission[]>([]);
+  const [mission, setMission] = useState<SquadMission>(EMPTY_MISSION);
   const [isHomePromptMode, setIsHomePromptMode] = useState<boolean>(false);
   const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(true);
   const [computerTab, setComputerTab] = useState<WorkstationTab>('browser');
@@ -246,19 +250,12 @@ function AgentStationApp() {
       try {
         const res = await fetch('/api/missions');
         const data = await res.json();
-        if (data.success && Array.isArray(data.missions) && data.missions.length > 0) {
-          setMissionHistory((prev) => {
-            const merged = [...data.missions];
-            prev.forEach((p) => {
-              if (!merged.some((m) => m.id === p.id)) {
-                merged.push(p);
-              }
-            });
-            try {
-              localStorage.setItem('agentstation_missions_v1', JSON.stringify(merged));
-            } catch {}
-            return merged;
-          });
+        if (data.success && Array.isArray(data.missions)) {
+          // The authenticated API is the sole source of mission history.
+          // Replacing (not merging) prevents stale missions from another login
+          // or the previous demo session from appearing in this workspace.
+          setMissionHistory(data.missions);
+          setMission(data.missions[0] || EMPTY_MISSION);
         }
       } catch {
         // Offline fallback
@@ -299,15 +296,6 @@ function AgentStationApp() {
     }
   };
 
-  // Sync mission history changes to localStorage & server
-  const saveHistoryToStorage = (updatedList: SquadMission[]) => {
-    try {
-      localStorage.setItem('agentstation_missions_v1', JSON.stringify(updatedList));
-    } catch (err) {
-      console.warn('Failed to persist mission history:', err);
-    }
-  };
-
   const updateHistoryWithMission = (updatedMission: SquadMission) => {
     setMissionHistory((prev) => {
       const idx = prev.findIndex((m) => m.id === updatedMission.id);
@@ -318,7 +306,6 @@ function AgentStationApp() {
       } else {
         next = [updatedMission, ...prev];
       }
-      saveHistoryToStorage(next);
       return next;
     });
     persistMissionToServer(updatedMission);
