@@ -2046,11 +2046,12 @@ app.get("/api/auth/me", (req: any, res) => {
   res.json({ success: true, user: publicUser(req.user), organization: org });
 });
 
-app.get("/api/auth/users", requireRole(["admin"]), (_req, res) => {
+app.get("/api/auth/users", requireRole(["admin"]), (req: any, res) => {
+  const organizationId = req.user.organizationId;
   res.json({
     success: true,
-    users: db.getUsers().map(publicUser),
-    organizations: db.getOrganizations(),
+    users: db.getUsers().filter((user) => user.organizationId === organizationId).map(publicUser),
+    organizations: db.getOrganizations().filter((organization) => organization.id === organizationId),
   });
 });
 
@@ -2065,10 +2066,39 @@ app.get("/api/db/metrics", requireRole(["admin"]), (_req, res) => {
   });
 });
 
-app.get("/api/db/snapshot", requireRole(["admin"]), (_req, res) => {
+app.get("/api/db/snapshot", requireRole(["admin"]), (req: any, res) => {
+  const full = db.getSnapshot();
+  const organizationId = req.user.organizationId;
+  const users = full.users.filter((user) => user.organizationId === organizationId);
+  const userIds = new Set(users.map((user) => user.id));
+  const organizations = full.organizations.filter((organization) => organization.id === organizationId);
+  const missions = full.missions.filter((mission) => mission.organizationId === organizationId);
+  const missionIds = new Set(missions.map((mission) => mission.id));
+  const subtasks = full.subtasks.filter((item) => missionIds.has(item.missionId));
+  const toolExecutions = full.toolExecutions.filter((item) => missionIds.has(item.missionId));
+  const approvals = full.approvals.filter((item) => missionIds.has(item.missionId));
+  const errors = full.errors.filter((item) => missionIds.has(item.missionId));
+  const files = full.files.filter((item) => missionIds.has(item.missionId));
+  const logs = full.logs.filter((item) => missionIds.has(item.missionId));
+  const jobs = full.jobs.filter((item) => Boolean(item.missionId && missionIds.has(item.missionId)));
+  const settings = full.settings.filter((item) => userIds.has(item.userId));
+  res.setHeader("Cache-Control", "no-store");
   res.json({
     success: true,
-    snapshot: { ...db.getSnapshot(), users: db.getSnapshot().users.map(publicUser) },
+    snapshot: {
+      ...full,
+      users: users.map(publicUser), organizations, missions, subtasks,
+      toolExecutions, approvals, errors, files, logs, jobs, settings,
+      systemMetrics: {
+        totalMissionsSynthesized: missions.length,
+        totalSandboxExecutions: toolExecutions.filter((item) => item.toolName?.includes("sandbox")).length,
+        totalGitCommits: missions.filter((item) => Boolean(item.gitCommitMessage)).length,
+        totalVideosRendered: missions.filter((item) => Boolean(item.video)).length,
+        totalToolExecutions: toolExecutions.length,
+        totalApprovalsProcessed: approvals.length,
+        totalErrorsRecovered: errors.filter((item) => item.resolved).length,
+      },
+    },
   });
 });
 
