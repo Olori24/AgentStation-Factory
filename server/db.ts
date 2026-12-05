@@ -453,7 +453,7 @@ class RelationalDatabase {
   }
   public getMissionsForUser(user: UserRecord, limit = 100): DbMissionRecord[] {
     return this.data.missions
-      .filter((m) => user.role === 'admin' || (m.organizationId === user.organizationId && m.userId === user.id))
+      .filter((m) => m.organizationId === user.organizationId && (user.role === 'admin' || m.userId === user.id))
       .slice(0, limit);
   }
 
